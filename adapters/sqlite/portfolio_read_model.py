@@ -16,6 +16,7 @@ class HistorySnapshot:
     pnl_total_e8: int
     pnl_percent: float
     snapshot_at: str
+    provisional: bool = False
 
 
 @dataclass(frozen=True)
@@ -108,7 +109,11 @@ class PortfolioReadStore:
         """Return at most 300 newest ordered snapshots for every portfolio."""
         with get_db() as conn:
             rows = conn.execute(
-                """SELECT user_id, total_portfolio_value_e8, pnl_total_e8, pnl_percent, snapshot_at
+                """SELECT user_id, total_portfolio_value_e8, pnl_total_e8, pnl_percent, snapshot_at,
+                          EXISTS (SELECT 1 FROM execution_integrity_issues issue
+                                  JOIN transactions trade ON trade.id=issue.transaction_id
+                                  WHERE trade.user_id=retained.user_id
+                                    AND julianday(trade.executed_at)<=julianday(retained.snapshot_at)) AS provisional
                    FROM (
                        SELECT user_id, total_portfolio_value_e8, pnl_total_e8, pnl_percent, snapshot_at, id,
                               ROW_NUMBER() OVER (
@@ -116,7 +121,7 @@ class PortfolioReadStore:
                                   ORDER BY snapshot_at DESC, id DESC
                               ) AS row_number
                        FROM leaderboard_snapshots
-                   )
+                   ) retained
                    WHERE row_number <= 300
                    ORDER BY snapshot_at ASC, id ASC"""
             ).fetchall()
@@ -127,6 +132,7 @@ class PortfolioReadStore:
                 pnl_total_e8=row["pnl_total_e8"],
                 pnl_percent=row["pnl_percent"],
                 snapshot_at=row["snapshot_at"],
+                provisional=bool(row["provisional"]),
             )
             for row in rows
         ]

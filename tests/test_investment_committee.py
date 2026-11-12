@@ -152,6 +152,21 @@ def test_committee_collects_independent_advice_then_uses_distinct_judge():
     assert "Bollinger metrics use the last 20 daily closes" in client.calls[0][1]
 
 
+@pytest.mark.parametrize(("end_date", "remaining"), [("2026-11-30", 119), ("2026-08-10", 7)])
+def test_committee_shares_the_configured_snapshot_horizon_with_all_models(end_date, remaining):
+    client = RecordingClient()
+
+    decision = decide(_request(), settings=load_settings({"EXPERIMENT_END_DATE": end_date}), client=client)
+
+    assert decision[0]["decision"] == "BUY"
+    assert len(client.calls) == 4
+    for _model, _system_prompt, context in client.calls:
+        assert f"Experiment end date: {end_date}" in context
+        assert "Context date: 2026-08-03" in context
+        assert f"Remaining horizon: {remaining} calendar days" in context
+        assert "final mark-to-market portfolio value" in context
+
+
 def test_committee_fundamentals_section_reaches_advisers_and_judge():
     fundamentals = {
         "AAPL": {

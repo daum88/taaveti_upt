@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import exchange_calendars as xcals
 
+from adapters.market_data.market_calendar import is_market_open
 from adapters.sqlite.decision_audits import (
     DecisionAuditRecorder,
     record_execution_quotes,
@@ -114,7 +115,7 @@ def _process_agent(
     forced: list[Any] = []
     if not autonomous:
         risk_market = market_refresher(
-            decision={}, holdings=Holding.all_for_user(agent_user.id), market_open=market_open
+            decision={}, holdings=Holding.all_for_user(agent_user.id), market_open=is_market_open()
         )
         forced = risk_enforcer(agent_user.id, risk_market.prices, cycle_id) if not risk_market.rejection else []
         if forced:
@@ -229,8 +230,9 @@ def _process_agent(
         action = (
             attempted.get("decision", "HOLD").upper() if isinstance(attempted.get("decision", "HOLD"), str) else "HOLD"
         )
+        execution_market_open = is_market_open()
         execution_market = (
-            market_refresher(decision=attempted, holdings=current_holdings, market_open=market_open)
+            market_refresher(decision=attempted, holdings=current_holdings, market_open=execution_market_open)
             if action in {"BUY", "SELL"}
             else ExecutionMarket(MappingProxyType({}))
         )
@@ -246,7 +248,7 @@ def _process_agent(
                         recorder.order_reference,
                         attempted.get("reasoning") if isinstance(attempted.get("reasoning"), str) else None,
                         cycle_id,
-                        not market_open,
+                        not execution_market_open,
                         policy,
                         enforce_investment_guardrails=not autonomous,
                     ),

@@ -1710,6 +1710,11 @@
             "title": "Pnl Percent",
             "type": "number"
           },
+          "provisional": {
+            "default": false,
+            "title": "Provisional",
+            "type": "boolean"
+          },
           "time": {
             "title": "Time",
             "type": "string"
@@ -2274,6 +2279,14 @@
           "username": {
             "title": "Username",
             "type": "string"
+          },
+          "valuation_warnings": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Valuation Warnings",
+            "type": "array"
           }
         },
         "required": [
@@ -3263,6 +3276,14 @@
           "username": {
             "title": "Username",
             "type": "string"
+          },
+          "valuation_warnings": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Valuation Warnings",
+            "type": "array"
           }
         },
         "required": [

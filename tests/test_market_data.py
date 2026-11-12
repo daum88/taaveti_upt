@@ -1,5 +1,5 @@
 import sys
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pandas as pd
@@ -27,11 +27,23 @@ def test_fetch_prices_batch_uses_latest_intraday_quote_while_market_is_open(monk
         requested.update(kwargs)
         return download
 
+    class Clock(datetime):
+        @classmethod
+        def now(cls, _):
+            return datetime(2026, 8, 4, 13, 32, tzinfo=UTC)
+
+    monkeypatch.setattr(market_data, "datetime", Clock)
     monkeypatch.setattr(market_data, "is_market_open", lambda: True)
     monkeypatch.setattr(market_data.yf, "download", fake_download)
 
     assert market_data.fetch_prices_batch(["AAPL"]) == {
-        "AAPL": {"price": 102.0, "previous_close": 99.0, "change_percent": 3.0303, "volume": 1_200}
+        "AAPL": {
+            "price": 102.0,
+            "previous_close": 99.0,
+            "change_percent": 3.0303,
+            "volume": 1_200,
+            "quoted_at": "2026-08-04T13:31:00+00:00",
+        }
     }
     assert requested["period"] == "2d"
     assert requested["interval"] == "1m"

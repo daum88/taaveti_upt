@@ -107,12 +107,12 @@ class CorporateActionStore:
 
             balances = conn.execute(
                 """SELECT user_id,
-                           SUM(CASE transaction_type WHEN 'BUY' THEN quantity_e8 WHEN 'SELL' THEN -quantity_e8 ELSE 0 END) AS quantity_e8
+                           SUM(CASE transaction_type WHEN 'BUY' THEN quantity_e8 WHEN 'SELL' THEN -quantity_e8 WHEN 'SIMULATION_REFUND' THEN -quantity_e8 ELSE 0 END) AS quantity_e8
                     FROM transactions
-                    WHERE ticker = ? AND transaction_type IN ('BUY', 'SELL')
+                    WHERE ticker = ? AND transaction_type IN ('BUY', 'SELL', 'SIMULATION_REFUND')
                       AND datetime(executed_at) < datetime(?)
                     GROUP BY user_id
-                    HAVING SUM(CASE transaction_type WHEN 'BUY' THEN quantity_e8 WHEN 'SELL' THEN -quantity_e8 ELSE 0 END) > 0""",
+                    HAVING SUM(CASE transaction_type WHEN 'BUY' THEN quantity_e8 WHEN 'SELL' THEN -quantity_e8 WHEN 'SIMULATION_REFUND' THEN -quantity_e8 ELSE 0 END) > 0""",
                 (ticker, entitlement_cutoff),
             ).fetchall()
             total_paid_e8 = 0
@@ -215,7 +215,7 @@ class CorporateActionStore:
             rows = conn.execute(
                 """SELECT DISTINCT ticker FROM holdings WHERE quantity_e8 > 0
                 UNION SELECT DISTINCT ticker FROM transactions
-                WHERE transaction_type IN ('BUY', 'SELL') AND datetime(executed_at) >= datetime(?)""",
+                WHERE transaction_type IN ('BUY', 'SELL', 'SIMULATION_REFUND') AND datetime(executed_at) >= datetime(?)""",
                 (cutoff,),
             ).fetchall()
         return [row["ticker"] for row in rows]

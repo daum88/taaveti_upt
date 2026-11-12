@@ -3,6 +3,8 @@
 import sys
 from types import SimpleNamespace
 
+import pytest
+
 from adapters.llm.openai_compatible import OpenAICompatibleClient
 from services.llm_completion import complete_text
 from settings import load_settings
@@ -53,3 +55,53 @@ def test_complete_text_isolates_provider_failures(monkeypatch):
     monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=OpenAI))
 
     assert complete_text("system", "user", settings=settings) is None
+
+
+@pytest.mark.parametrize(
+    "provider,effort,expected",
+    [
+        ("ollama", "none", "none"),
+        ("ollama", "high", "high"),
+        ("ollama", "", None),
+        ("groq", "none", None),
+        ("deepseek", "none", None),
+    ],
+)
+def test_reasoning_effort_is_optional_and_only_sent_to_ollama(monkeypatch, provider, effort, expected):
+    calls = []
+
+    class Completions:
+        @staticmethod
+        def create(**kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='{"status":"ok"}'))])
+
+    class OpenAI:
+        def __init__(self, **kwargs):
+            calls.append(kwargs)
+            self.chat = SimpleNamespace(completions=Completions())
+
+    settings = load_settings(
+        {
+            "LLM_PROVIDER": provider,
+            "OLLAMA_REASONING_EFFORT": effort,
+            "LLM_REQUEST_TIMEOUT_SECONDS": "600",
+            "GROQ_API_KEY": "test-key",
+            "DEEPSEEK_API_KEY": "test-key",
+        }
+    )
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=OpenAI))
+
+    result = OpenAICompatibleClient.from_settings(settings).complete_chat(
+        provider, "selected-model", "system", "user", json_object=True
+    )
+
+    assert result == '{"status":"ok"}'
+    assert calls[0]["timeout"] == 600
+    assert calls[1]["model"] == "selected-model"
+    assert calls[1]["response_format"] == {"type": "json_object"}
+    assert calls[1]["max_tokens"] == 4096
+    if expected is None:
+        assert "reasoning_effort" not in calls[1]
+    else:
+        assert calls[1]["reasoning_effort"] == expected

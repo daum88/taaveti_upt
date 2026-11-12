@@ -1,3 +1,6 @@
+import { createMarketTimeAxis } from './market-time.js';
+import { buildPortfolioTimeline } from './portfolio-timeline.js';
+
 export const createLeaderboard = ({
   requestJson,
   element: $,
@@ -54,27 +57,42 @@ export const createLeaderboard = ({
     });
   }
 
-  function applyHistoryMetrics(history) {
+  function applyHistoryMetrics(history, closedIntervals) {
     for (const username of Object.keys(riskCache)) delete riskCache[username];
-    for (const row of lbData) {
-      const pnlHistory = normalizePnlHistory(history?.[String(row.user_id)]);
+    const calendarAxis = createMarketTimeAxis((closedIntervals || []).map(({ start, end }) => ({
+      start: Date.parse(start), end: Date.parse(end),
+    })));
+    const observations = new Map(lbData.map((row) => {
+      const entries = (history?.[String(row.user_id)] || []).filter((entry) =>
+        entry.value != null && typeof entry.value !== 'boolean'
+        && !(typeof entry.value === 'string' && !entry.value.trim())
+        && Number.isFinite(Number(entry.value)) && Number.isFinite(Date.parse(entry.time)));
+      const pnlHistory = normalizePnlHistory(entries);
       riskCache[row.username] = { ...computeRisk(pnlHistory), pnl_history: pnlHistory };
-    }
+      return [String(row.user_id), entries.map((entry, index) => ({
+        time: Date.parse(entry.time), value: pnlHistory[index].pnl_pct,
+      }))];
+    }));
+    const { framesByPlayer } = buildPortfolioTimeline(observations, { calendarAxis, timeAxis: calendarAxis });
+    for (const row of lbData) riskCache[row.username].sparkline_history = framesByPlayer.get(String(row.user_id)) || [];
   }
 
   // ---- Sparkline ----
   function sparkline(pnlHist) {
-    const pts = (pnlHist || []).map(p => p.pnl_pct).filter(v => v != null);
+    const frames = pnlHist || [];
+    const pts = frames.filter((point) => Number.isFinite(point.y));
     if (pts.length < 2) return '<span class="muted-text">—</span>';
-    const w = 90, h = 26, min = Math.min(...pts), max = Math.max(...pts);
+    const w = 90, h = 26, min = Math.min(...pts.map((point) => point.y)), max = Math.max(...pts.map((point) => point.y));
     const range = max - min || 1;
-    const coords = pts.map((v, i) => {
-      const x = (i / (pts.length - 1)) * w;
-      const y = h - ((v - min) / range) * (h - 4) - 2;
+    const duration = frames.at(-1).x - frames[0].x || 1;
+    const coordinates = (point) => {
+      const x = (point.x - frames[0].x) / duration * w;
+      const y = h - ((point.y - min) / range) * (h - 4) - 2;
       return `${x.toFixed(1)},${y.toFixed(1)}`;
-    }).join(' ');
-    const color = pts[pts.length - 1] >= pts[0] ? 'var(--green)' : 'var(--red)';
-    return `<svg class="spark" viewBox="0 0 ${w} ${h}"><polyline points="${coords}" fill="none" stroke="${color}" stroke-width="1.5"/></svg>`;
+    };
+    const color = pts.at(-1).y >= pts[0].y ? 'var(--green)' : 'var(--red)';
+    const markup = `<path d="M${pts.map(coordinates).join(' L')}" fill="none" stroke="${color}" stroke-width="1.5"/>`;
+    return `<svg class="spark" viewBox="-2 -2 ${w + 4} ${h + 4}">${markup}</svg>`;
   }
 
   // ---- Leaderboard ----
@@ -95,7 +113,7 @@ export const createLeaderboard = ({
       chartHistory = history;
       chartUsers = users;
       chartClosedIntervals = closedIntervals;
-      applyHistoryMetrics(history);
+      applyHistoryMetrics(history, closedIntervals);
       portfolioChart.update({ history, users, rankings: lbData, closedIntervals });
       renderTable();
     } catch (error) {
@@ -116,6 +134,10 @@ export const createLeaderboard = ({
   }
 
   function renderKPIs(data) {
+    if (!data.length) {
+      renderHtml($('kpis'), '<div class="loading">No portfolios in this snapshot.</div>');
+      return;
+    }
     const best = data.reduce((a, b) => (b.pnl_percent > a.pnl_percent ? b : a), data[0]);
     const worst = data.reduce((a, b) => (b.pnl_percent < a.pnl_percent ? b : a), data[0]);
     renderHtml($('kpis'), `
@@ -154,7 +176,7 @@ export const createLeaderboard = ({
         <td class="num ${cls(r.pnl_percent)}">${fmtPct(r.pnl_percent)}</td>
         <td class="num hide-mobile">${risk.volatility != null ? risk.volatility.toFixed(2) + '%' : '…'}</td>
         <td class="num hide-mobile neg">${risk.maxdd != null ? '-' + risk.maxdd.toFixed(2) + '%' : '…'}</td>
-        <td class="hide-mobile">${risk.pnl_history ? sparkline(risk.pnl_history) : ''}</td>
+        <td class="hide-mobile">${risk.sparkline_history ? sparkline(risk.sparkline_history) : ''}</td>
       </tr>`;
     }).join(''));
   }

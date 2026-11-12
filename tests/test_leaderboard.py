@@ -107,13 +107,13 @@ def test_persisted_snapshots_are_retained_per_user_without_affecting_refreshes(d
     assert database.execute("SELECT COUNT(*) FROM leaderboard_snapshots").fetchone()[0] == 4
 
 
-def test_missing_held_ticker_skips_the_entire_snapshot_set(database):
+def test_missing_held_ticker_only_skips_affected_portfolios(database):
     import services.leaderboard as leaderboard
 
     rankings = leaderboard.persist_leaderboard_snapshots({"AAPL": 150})
 
     assert len(rankings) == 2
-    assert database.execute("SELECT COUNT(*) FROM leaderboard_snapshots").fetchone()[0] == 0
+    assert [row[0] for row in database.execute("SELECT user_id FROM leaderboard_snapshots")] == [1]
 
 
 def test_display_snapshot_falls_back_to_last_captured_price_before_cost(database):
@@ -126,6 +126,9 @@ def test_display_snapshot_falls_back_to_last_captured_price_before_cost(database
 
     snapshot = leaderboard.compute_portfolio_snapshot(2, {})
     assert snapshot["holdings"][0]["current_price"] == leaderboard.dec("72.5")
+    assert snapshot["valuation_warnings"] == [
+        "MSFT: current quote unavailable; displayed value uses an unverified fallback."
+    ]
 
     database.execute("DELETE FROM price_snapshots")
     database.commit()
@@ -133,13 +136,58 @@ def test_display_snapshot_falls_back_to_last_captured_price_before_cost(database
     assert snapshot["holdings"][0]["current_price"] == leaderboard.dec("50")  # average_cost
 
 
-@pytest.mark.parametrize("invalid_price", [None, 0, -1, math.nan])
-def test_invalid_held_ticker_price_skips_snapshots(database, invalid_price):
+@pytest.mark.parametrize("current_price", [None, 0, -1, math.nan, math.inf, True, "invalid", 80])
+def test_simulation_ranking_uses_latest_cached_price_when_current_quote_is_unavailable(database, current_price):
+    import services.leaderboard as leaderboard
+
+    database.executemany(
+        "INSERT INTO price_snapshots (ticker, price, snapshot_at) VALUES ('MSFT', ?, ?)",
+        [(60, "2026-10-29 20:00:00"), (90, "2026-10-30 20:00:00")],
+    )
+    before = [tuple(row) for row in database.execute("SELECT * FROM price_snapshots ORDER BY id")]
+
+    rankings = leaderboard.get_leaderboard({"AAPL": 50, "MSFT": current_price})
+    snapshot = rankings[0]
+    expected_price = leaderboard.dec("80" if current_price == 80 else "90")
+
+    assert snapshot["username"] == "bob"
+    assert snapshot["rank"] == 1
+    assert snapshot["holdings"][0]["current_price"] == expected_price
+    assert snapshot["holdings_value"] == 20 * expected_price
+    assert snapshot["total_value"] == 8000 + 20 * expected_price
+    assert snapshot["pnl_total"] == snapshot["total_value"] - 10000
+    assert [tuple(row) for row in database.execute("SELECT * FROM price_snapshots ORDER BY id")] == before
+    assert database.execute("SELECT COUNT(*) FROM leaderboard_snapshots").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("invalid_price", [None, 0, -1, math.nan, math.inf, True, "invalid"])
+def test_invalid_held_ticker_price_only_skips_affected_portfolios(database, invalid_price):
     import services.leaderboard as leaderboard
 
     leaderboard.persist_leaderboard_snapshots({"AAPL": 150, "MSFT": invalid_price})
 
-    assert database.execute("SELECT COUNT(*) FROM leaderboard_snapshots").fetchone()[0] == 0
+    assert [row[0] for row in database.execute("SELECT user_id FROM leaderboard_snapshots")] == [1]
+
+
+def test_disputed_execution_remains_visible_even_with_complete_current_quotes(database):
+    import services.leaderboard as leaderboard
+
+    database.execute(
+        """INSERT INTO transactions
+           (id,user_id,ticker,transaction_type,quantity_e8,price_per_share_e8,total_value_e8)
+           VALUES (1,1,'PSKY','SELL',1,1,1)"""
+    )
+    database.execute(
+        "INSERT INTO execution_integrity_issues (transaction_id,reason,evidence_json) VALUES (1,?, '{}')",
+        ("PSKY: unverified historical execution price; portfolio return is provisional.",),
+    )
+
+    snapshot = leaderboard.compute_portfolio_snapshot(1, {"AAPL": 150})
+
+    assert snapshot["valuation_warnings"] == [
+        "PSKY: unverified historical execution price; portfolio return is provisional."
+    ]
+    assert leaderboard.compute_portfolio_snapshot(2, {"MSFT": 75})["valuation_warnings"] == []
 
 
 def test_cash_only_portfolios_persist_without_quotes(database):
@@ -154,7 +202,7 @@ def test_cash_only_portfolios_persist_without_quotes(database):
     assert database.execute("SELECT COUNT(*) FROM leaderboard_snapshots").fetchone()[0] == 2
 
 
-def test_failed_quote_refresh_leaves_existing_history_unchanged(database):
+def test_failed_quote_refresh_preserves_affected_users_history(database):
     import services.leaderboard as leaderboard
 
     complete_prices = {"AAPL": 150, "MSFT": 75}
@@ -164,7 +212,9 @@ def test_failed_quote_refresh_leaves_existing_history_unchanged(database):
     leaderboard.persist_leaderboard_snapshots({"AAPL": 150})
 
     after = [tuple(row) for row in database.execute("SELECT * FROM leaderboard_snapshots ORDER BY id")]
-    assert after == before
+    assert after[: len(before)] == before
+    assert len(after) == len(before) + 1
+    assert after[-1][1] == 1
 
 
 def test_daily_snapshot_is_once_per_utc_day_and_retries_after_missing_quotes(database, monkeypatch):
@@ -185,11 +235,81 @@ def test_daily_snapshot_is_once_per_utc_day_and_retries_after_missing_quotes(dat
     database.execute("DELETE FROM leaderboard_snapshots")
     database.commit()
     monkeypatch.setattr(leaderboard, "fetch_prices_batch", lambda _: {"AAPL": {"price": 150.0}})
+    assert leaderboard.persist_daily_leaderboard_snapshot(first_day) is True
+    assert database.execute("SELECT COUNT(*) FROM leaderboard_snapshots").fetchone()[0] == 1
     assert leaderboard.persist_daily_leaderboard_snapshot(first_day) is False
-    assert database.execute("SELECT COUNT(*) FROM leaderboard_snapshots").fetchone()[0] == 0
+    assert database.execute("SELECT COUNT(*) FROM leaderboard_snapshots").fetchone()[0] == 1
 
     monkeypatch.setattr(
-        leaderboard, "fetch_prices_batch", lambda _: {"AAPL": {"price": 150.0}, "MSFT": {"price": 75.0}}
+        leaderboard, "fetch_prices_batch", lambda _: {"AAPL": {"price": 160.0}, "MSFT": {"price": 75.0}}
     )
     assert leaderboard.persist_daily_leaderboard_snapshot(first_day) is True
     assert database.execute("SELECT COUNT(*) FROM leaderboard_snapshots").fetchone()[0] == 2
+    assert (
+        database.execute("SELECT total_portfolio_value_e8 FROM leaderboard_snapshots WHERE user_id=1").fetchone()[0]
+        == 1_050_000_000_000
+    )
+
+
+def test_daily_snapshot_deduplicates_even_when_the_precheck_is_stale(database, monkeypatch):
+    import services.leaderboard as leaderboard
+
+    monkeypatch.setattr(leaderboard._store, "snapshot_user_ids_on", lambda _: set())
+    monkeypatch.setattr(
+        leaderboard, "fetch_prices_batch", lambda _: {"AAPL": {"price": 150.0}, "MSFT": {"price": 75.0}}
+    )
+    now = datetime(2026, 10, 8, 8, tzinfo=UTC)
+
+    assert leaderboard.persist_daily_leaderboard_snapshot(now) is True
+    assert leaderboard.persist_daily_leaderboard_snapshot(now) is False
+    assert database.execute("SELECT COUNT(*) FROM leaderboard_snapshots").fetchone()[0] == 2
+
+
+def test_daily_snapshot_retries_user_missing_from_a_trade_snapshot(database, monkeypatch):
+    import services.leaderboard as leaderboard
+
+    leaderboard.persist_leaderboard_snapshots({"AAPL": 150})
+    monkeypatch.setattr(
+        leaderboard, "fetch_prices_batch", lambda _: {"AAPL": {"price": 160.0}, "MSFT": {"price": 75.0}}
+    )
+
+    assert leaderboard.persist_daily_leaderboard_snapshot() is True
+    assert leaderboard.persist_daily_leaderboard_snapshot() is False
+    assert database.execute("SELECT COUNT(*) FROM leaderboard_snapshots").fetchone()[0] == 2
+
+
+def test_snapshot_does_not_persist_display_fallbacks_and_keeps_cash_only_users(database, caplog):
+    import services.leaderboard as leaderboard
+
+    database.execute("DELETE FROM holdings WHERE user_id=1")
+    database.execute("INSERT INTO price_snapshots (ticker, price) VALUES ('MSFT', 75)")
+
+    leaderboard.persist_leaderboard_snapshots({})
+
+    assert [row[0] for row in database.execute("SELECT user_id FROM leaderboard_snapshots")] == [1]
+    assert "bob" in caplog.text
+    assert "MSFT" in caplog.text
+
+
+def test_shared_missing_ticker_blocks_all_its_holders_but_not_other_users(database):
+    import services.leaderboard as leaderboard
+
+    database.execute("INSERT INTO users (id, username, user_type) VALUES (3, 'carol', 'human')")
+    database.execute(
+        "INSERT INTO holdings (user_id, ticker, quantity_e8, average_cost_per_share_e8) VALUES (1, 'MSFT', 1, 1)"
+    )
+
+    rankings = leaderboard.persist_leaderboard_snapshots({"AAPL": 150})
+
+    assert len(rankings) == 3
+    assert [row[0] for row in database.execute("SELECT user_id FROM leaderboard_snapshots")] == [3]
+
+
+def test_snapshot_rechecks_actual_holdings_when_the_ticker_list_changes(database, monkeypatch):
+    import services.leaderboard as leaderboard
+
+    monkeypatch.setattr(leaderboard._store, "held_tickers", lambda: ["AAPL"])
+
+    leaderboard.persist_leaderboard_snapshots({"AAPL": 150})
+
+    assert [row[0] for row in database.execute("SELECT user_id FROM leaderboard_snapshots")] == [1]

@@ -94,6 +94,14 @@ def active_tickers() -> list[str]:
     return [row["ticker"] for row in rows]
 
 
+def is_simulation_removed(ticker: str) -> bool:
+    with get_db() as conn:
+        return (
+            conn.execute("SELECT 1 FROM simulation_instrument_removals WHERE ticker=?", (ticker.upper(),)).fetchone()
+            is not None
+        )
+
+
 def sectors(tickers: Iterable[str]) -> dict[str, str | None]:
     """Return catalogue sectors for the supplied symbols."""
     symbols = sorted(set(tickers))

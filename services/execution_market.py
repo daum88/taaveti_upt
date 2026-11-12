@@ -8,7 +8,7 @@ from math import isfinite
 from types import MappingProxyType
 from typing import Any
 
-from adapters.market_data.yfinance_quotes import fetch_current_prices, fetch_prices_batch
+from adapters.market_data.yfinance_quotes import fetch_current_prices, fetch_prices_batch, quote_is_current
 from settings import Settings, load_settings
 
 
@@ -19,6 +19,7 @@ class ExecutionQuote:
     captured_at: str
     source: str
     market_state: str
+    quoted_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -47,7 +48,8 @@ def refresh_execution_market(
 
     This module is the sole seam between a completed decision and external
     market data. Tests replace its imported fetchers/clock locally; scheduler
-    callers receive only a complete execution market or a rejection reason.
+    callers receive a complete market for portfolio-sized orders, the target
+    quote for a full exit, or individually verified quotes for a risk scan.
     """
     configuration = settings or load_settings()
     tickers = _required_tickers(decision, holdings)
@@ -56,25 +58,18 @@ def refresh_execution_market(
 
     captured_at = datetime.now(UTC)
     batch_quotes = fetch_prices_batch(tickers)
-    quotes = _valid_prices(batch_quotes, tickers)
+    quotes = _valid_quotes(batch_quotes, tickers, market_open=market_open, now=captured_at)
     missing = [ticker for ticker in tickers if ticker not in quotes]
     if missing:
-        quotes.update(_valid_prices(fetch_current_prices(missing), missing))
+        quotes.update(_valid_quotes(fetch_current_prices(missing), missing, market_open=market_open, now=captured_at))
     missing = [ticker for ticker in tickers if ticker not in quotes]
 
     timestamp = captured_at.isoformat()
     market_state = "live_market" if market_open else "last_close"
     execution_quotes = {
-        ticker: ExecutionQuote(ticker, price, timestamp, "yfinance", market_state) for ticker, price in quotes.items()
+        ticker: ExecutionQuote(ticker, quote["price"], timestamp, "yfinance", market_state, quote["quoted_at"])
+        for ticker, quote in quotes.items()
     }
-    if missing:
-        proposed = _decision_ticker(decision)
-        code = "execution_quote_unavailable" if proposed in missing else "execution_guardrail_quote_unavailable"
-        return ExecutionMarket(
-            MappingProxyType(execution_quotes),
-            {"code": code, "message": f"Fresh execution quote unavailable for {', '.join(missing)}"},
-            tuple(tickers),
-        )
     age_seconds = (datetime.now(UTC) - captured_at).total_seconds()
     if age_seconds > configuration.execution_quote_max_age_seconds:
         return ExecutionMarket(
@@ -85,12 +80,26 @@ def refresh_execution_market(
             },
             tuple(tickers),
         )
+    proposed = _decision_ticker(decision)
+    if missing and proposed is not None:
+        code = "execution_quote_unavailable" if proposed in missing else "execution_guardrail_quote_unavailable"
+        return ExecutionMarket(
+            MappingProxyType(execution_quotes),
+            {"code": code, "message": f"Fresh execution quote unavailable for {', '.join(missing)}"},
+            tuple(tickers),
+        )
     return ExecutionMarket(MappingProxyType(execution_quotes), requested_tickers=tuple(tickers))
 
 
 def _required_tickers(decision: dict[str, Any], holdings: list[Any]) -> list[str]:
-    tickers = {_holding_ticker(holding) for holding in holdings}
     proposed = _decision_ticker(decision)
+    if (
+        proposed
+        and decision.get("decision", "").upper().strip() == "SELL"
+        and decision.get("allocation_percentage") == 1
+    ):
+        return [proposed]
+    tickers = {_holding_ticker(holding) for holding in holdings}
     if proposed:
         tickers.add(proposed)
     return sorted(ticker for ticker in tickers if ticker)
@@ -115,13 +124,19 @@ def _normalize_ticker(value: Any) -> str | None:
     return value.strip().upper() if isinstance(value, str) and value.strip() else None
 
 
-def _valid_prices(raw_quotes: Any, tickers: list[str]) -> dict[str, float]:
+def _valid_quotes(raw_quotes: Any, tickers: list[str], *, market_open: bool, now: datetime) -> dict[str, dict]:
     if not isinstance(raw_quotes, dict):
         return {}
-    prices = {}
+    quotes = {}
     for ticker in tickers:
         quote = raw_quotes.get(ticker)
         price = quote.get("price") if isinstance(quote, dict) else None
-        if isinstance(price, (int, float)) and not isinstance(price, bool) and isfinite(price) and price > 0:
-            prices[ticker] = float(price)
-    return prices
+        if (
+            isinstance(price, (int, float))
+            and not isinstance(price, bool)
+            and isfinite(price)
+            and price > 0
+            and quote_is_current(quote.get("quoted_at"), market_open=market_open, now=now)
+        ):
+            quotes[ticker] = {"price": float(price), "quoted_at": quote["quoted_at"]}
+    return quotes

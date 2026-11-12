@@ -96,8 +96,8 @@ class FunnelStore:
         with transaction() as conn:
             conn.executemany(
                 """INSERT INTO price_snapshots
-                   (ticker, price, previous_close, change_percent, volume, funnel_cycle_id)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
+                   (ticker, price, previous_close, change_percent, volume, funnel_cycle_id, quoted_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
                 (
                     (
                         ticker,
@@ -106,6 +106,7 @@ class FunnelStore:
                         quote.get("change_percent", 0),
                         quote.get("volume"),
                         cycle_id,
+                        quote.get("quoted_at"),
                     )
                     for ticker, quote in quotes
                 ),
@@ -161,7 +162,7 @@ class FunnelStore:
         """Return one cycle's persisted quotes joined with their instrument metadata."""
         with get_db() as conn:
             rows = conn.execute(
-                """SELECT s.ticker, s.price, s.previous_close, s.change_percent, s.volume,
+                """SELECT s.ticker, s.price, s.previous_close, s.change_percent, s.volume, s.quoted_at,
                           w.company_name, w.sector, w.instrument_type, w.category
                    FROM price_snapshots s
                    LEFT JOIN watchlist w ON w.ticker = s.ticker
@@ -183,6 +184,7 @@ class FunnelStore:
                     "previous_close": row["previous_close"],
                     "change_percent": row["change_percent"],
                     "volume": row["volume"],
+                    "quoted_at": row["quoted_at"],
                 },
             )
             for row in rows

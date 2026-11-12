@@ -33,6 +33,57 @@ def test_portfolio_rejects_an_unknown_owner(monkeypatch):
         PortfolioQueries(settings=object()).portfolio("missing")
 
 
+def test_history_marks_provisional_values_only_after_the_disputed_execution(monkeypatch):
+    import sqlite3
+    from contextlib import contextmanager
+    from pathlib import Path
+
+    from adapters.sqlite import portfolio_read_model
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript((Path(__file__).parent.parent / "db" / "schema.sql").read_text())
+    conn.executemany(
+        "INSERT INTO users (id,username,user_type) VALUES (?,?,'llm_agent')", [(7, "breakout"), (2, "other")]
+    )
+    conn.execute(
+        "INSERT INTO transactions (id,user_id,ticker,transaction_type,quantity_e8,price_per_share_e8,total_value_e8,executed_at) VALUES (1,7,'PSKY','BUY',1,1,1,'2026-10-13T13:54:49+00:00')"
+    )
+    conn.execute(
+        "INSERT INTO execution_integrity_issues (transaction_id,reason,evidence_json) VALUES (1,'unverified quote','{}')"
+    )
+    for user, at in [
+        (7, "2026-10-13T13:54:48+00:00"),
+        (7, "2026-10-13T13:54:49+00:00"),
+        (7, "2026-10-14T20:00:00+00:00"),
+        (2, "2026-10-14T20:00:00+00:00"),
+    ]:
+        conn.execute(
+            "INSERT INTO leaderboard_snapshots (user_id,total_portfolio_value_e8,cash_balance_e8,holdings_value_e8,pnl_total_e8,pnl_percent,snapshot_at) VALUES (?,1000000000000,1000000000000,0,0,0,?)",
+            (user, at),
+        )
+
+    @contextmanager
+    def get_db():
+        yield conn
+
+    monkeypatch.setattr(portfolio_read_model, "get_db", get_db)
+    monkeypatch.setattr(
+        queries_module.User,
+        "all",
+        lambda: [SimpleNamespace(id=7, username="breakout"), SimpleNamespace(id=2, username="other")],
+    )
+    before = conn.total_changes
+    try:
+        result = PortfolioQueries().history()
+        assert [row["provisional"] for row in result["history"]["7"]] == [False, True, True]
+        assert result["history"]["2"][0]["provisional"] is False
+        assert conn.total_changes == before
+        assert conn.execute("SELECT price_per_share_e8 FROM transactions WHERE id=1").fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
 def test_agent_decisions_maps_persisted_audits(monkeypatch):
     user = SimpleNamespace(id=7)
     monkeypatch.setattr(queries_module.User, "get_by_username", lambda username: user if username == "trend" else None)

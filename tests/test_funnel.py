@@ -56,8 +56,20 @@ def test_funnel_cycle_persists_price_snapshots_and_completion(monkeypatch, tmp_p
         funnel,
         "fetch_prices_batch",
         lambda _: {
-            "AAPL": {"price": 200, "previous_close": 196, "change_percent": 2.04, "volume": 10_000},
-            "MSFT": {"price": 300, "previous_close": 299, "change_percent": 0.33, "volume": 20_000},
+            "AAPL": {
+                "price": 200,
+                "previous_close": 196,
+                "change_percent": 2.04,
+                "volume": 10_000,
+                "quoted_at": "2026-08-14T13:59:00+00:00",
+            },
+            "MSFT": {
+                "price": 300,
+                "previous_close": 299,
+                "change_percent": 0.33,
+                "volume": 20_000,
+                "quoted_at": "2026-08-14T13:58:00+00:00",
+            },
         },
     )
     captured_settings = []
@@ -137,11 +149,19 @@ def test_funnel_cycle_persists_price_snapshots_and_completion(monkeypatch, tmp_p
         "total_scanned": 2,
     }
     with get_db() as conn:
-        snapshots = conn.execute("SELECT ticker, funnel_cycle_id FROM price_snapshots ORDER BY ticker").fetchall()
+        snapshots = conn.execute(
+            "SELECT ticker, funnel_cycle_id, quoted_at FROM price_snapshots ORDER BY ticker"
+        ).fetchall()
         cycle = conn.execute(
             "SELECT status, stocks_passed_filter, market_is_open FROM funnel_cycles WHERE id=1"
         ).fetchone()
-    assert [tuple(snapshot) for snapshot in snapshots] == [("AAPL", 1), ("MSFT", 1)]
+    assert [tuple(snapshot) for snapshot in snapshots] == [
+        ("AAPL", 1, "2026-08-14T13:59:00+00:00"),
+        ("MSFT", 1, "2026-08-14T13:58:00+00:00"),
+    ]
+    from adapters.sqlite.funnel import FunnelStore
+
+    assert FunnelStore().cycle_quotes(1)[0][1]["quoted_at"] == "2026-08-14T13:59:00+00:00"
     assert tuple(cycle) == ("completed", 1, 1)
     close_db()
 

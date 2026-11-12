@@ -11,6 +11,7 @@ from math import isfinite
 from types import MappingProxyType
 from typing import Any
 
+from adapters.market_data.market_calendar import is_market_open
 from adapters.market_data.yfinance_quotes import fetch_prices_batch
 
 QuoteFetcher = Callable[[list[str]], Mapping[str, Mapping[str, Any]]]
@@ -47,8 +48,9 @@ def capture_decision_input(
 ) -> DecisionInput:
     """Capture and validate the shared market state after one funnel cycle.
 
-    The funnel result must contain a completed cycle ID, market status, and
-    candidate instruments. Additional tickers cover open holdings outside the
+    The funnel result must contain a completed cycle ID and candidate
+    instruments. Market status is captured independently of the cycle's
+    historical status. Additional tickers cover open holdings outside the
     funnel. SPY and those additional quotes are fetched exactly once here, so
     callers never need to independently retrieve shared market data while
     processing agents.
@@ -56,9 +58,6 @@ def capture_decision_input(
     cycle_id = funnel_result.get("cycle_id")
     if not isinstance(cycle_id, int) or cycle_id < 1:
         raise ValueError("Decision input requires a valid funnel cycle ID")
-    market_open = funnel_result.get("market_open")
-    if not isinstance(market_open, bool):
-        raise ValueError("Decision input requires an explicit market status")
     raw_stocks = funnel_result.get("stocks")
     if not isinstance(raw_stocks, list):
         raise ValueError("Decision input requires funnel stocks")
@@ -84,6 +83,7 @@ def capture_decision_input(
 
     captured_datetime = captured_at or datetime.now(UTC)
     captured = _normalize_capture_time(captured_datetime)
+    market_open = is_market_open(captured_datetime)
     features = _normalize_json(feature_builder(prices, captured_datetime)) if feature_builder else {}
     payload = {
         "funnel_cycle_id": cycle_id,

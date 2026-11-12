@@ -1,4 +1,5 @@
 import { createMarketTimeAxis } from './market-time.js';
+import { buildPortfolioTimeline } from './portfolio-timeline.js';
 
 const CHART_COLORS = [
   '#0969da', '#1a7f37', '#9a6700', '#cf222e', '#8250df', '#0550ae', '#116329', '#bc4c00',
@@ -6,10 +7,15 @@ const CHART_COLORS = [
   '#d4a72c', '#fb8500', '#6639ba', '#1f6feb', '#0f766e', '#be123c', '#7c3aed', '#4d7c0f',
 ];
 const DAY = 86_400_000;
+const HIDDEN_HISTORY_INTERVAL = {
+  start: Date.parse('2026-10-26T00:00:00-04:00'),
+  end: Date.parse('2026-10-29T00:00:00-04:00'),
+};
 const HOVER_LINE_DISTANCE = 12;
 const DIMMED_LINE_OPACITY = .3;
 
-const numeric = (value) => Number.isFinite(Number(value)) ? Number(value) : null;
+const numeric = (value) => value == null || typeof value === 'boolean'
+  || (typeof value === 'string' && !value.trim()) ? null : Number.isFinite(Number(value)) ? Number(value) : null;
 const timestamp = (value) => {
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? parsed : null;
@@ -57,7 +63,7 @@ const normalizeHistory = (history, include = () => true) => new Map(Object.entri
   return [String(id), [...snapshots.values()].sort((left, right) => left.time - right.time)];
 }));
 
-export const createPortfolioValueChart = ({ canvas, controls, formatTimestamp, formatMoney }) => {
+export const createPortfolioValueChart = ({ canvas, controls, formatTimestamp, formatMoney, now = Date.now }) => {
   let chart = null;
   let selectedPlayerId = '';
   let selectedRange = 'ALL';
@@ -95,7 +101,10 @@ export const createPortfolioValueChart = ({ canvas, controls, formatTimestamp, f
     const latest = model.latestTimestamp;
     if (!Number.isFinite(first) || !Number.isFinite(latest)) return null;
     const requestedStart = range === '7D' ? latest - 7 * DAY : range === '30D' ? latest - 30 * DAY : first;
-    return { min: timeAxis.compress(Math.max(first, requestedStart)), max: timeAxis.compress(latest) };
+    return {
+      min: timeAxis.compress(Math.max(first, requestedStart)),
+      max: timeAxis.compress(latest) - (timeAxis.isClosed(latest) ? 1 : 0),
+    };
   };
 
   const rangeLabel = (range = selectedRange) => ({
@@ -267,22 +276,27 @@ export const createPortfolioValueChart = ({ canvas, controls, formatTimestamp, f
   };
 
   const updateSummary = () => {
+    const hiddenHistoryNote = model.timestamps[0] < HIDDEN_HISTORY_INTERVAL.end
+      && model.latestTimestamp >= HIDDEN_HISTORY_INTERVAL.start
+      ? ' 26–28 Oct 2026 hidden from this chart only; stored history is unchanged.' : '';
     const player = selectedPlayer();
+    const renderingNote = ' Simulated portfolio values use current quotes, or cached prices when current quotes are unavailable, falling back to purchase cost when no cached price exists. Lines connect available observations across missing trading days; connecting lines are visual guides, not recorded valuations. Changes across missing data are unavailable. The current snapshot is connected to the latest observation but is not a daily closing point.';
     if (!player) {
       summary.hidden = true;
       summary.textContent = '';
       canvas.setAttribute('aria-label', 'Portfolio value comparison chart for all players');
-      description.textContent = 'Compare portfolio values over time. Use the ranked legend to focus on one portfolio.';
+      description.textContent = `Compare portfolio values over time. Use the ranked legend to focus on one portfolio.${hiddenHistoryNote}${renderingNote}`;
       return;
     }
     const current = player.frames.findLast((frame) => Number.isFinite(frame.y));
     const parts = [current ? formatMoney(current.y) : 'No valuation'];
     if (Number.isFinite(player.returnPercent)) parts.push(signedPercent(player.returnPercent));
     if (Number.isFinite(player.rank)) parts.push(`#${player.rank}`);
+    if (current?.live) parts.push('Current snapshot');
     summary.textContent = `${player.label}: ${parts.join(' · ')}`;
     summary.hidden = false;
     canvas.setAttribute('aria-label', `Portfolio value chart for ${player.label}`);
-    description.textContent = `Portfolio value over time for ${player.label}. Select All players in the ranked legend to compare every portfolio.`;
+    description.textContent = `Portfolio value over time for ${player.label}. Select All players in the ranked legend to compare every portfolio.${hiddenHistoryNote}${renderingNote}`;
   };
 
   const applyDatasetStyles = () => {
@@ -295,7 +309,6 @@ export const createPortfolioValueChart = ({ canvas, controls, formatTimestamp, f
       const faded = hovering && !highlighted;
       dataset.borderColor = chartColor(dataset.portfolioColorIndex, faded ? DIMMED_LINE_OPACITY : 1);
       dataset.borderWidth = focused ? 3 : highlighted ? 4 : faded ? 1 : 2;
-      dataset.pointHoverRadius = focused ? 6 : highlighted ? 7 : 5;
     });
   };
 
@@ -364,12 +377,14 @@ export const createPortfolioValueChart = ({ canvas, controls, formatTimestamp, f
     const change = signedMoney(frame.change, formatMoney);
     const changePercent = signedPercent(frame.changePercent);
     const asOf = frame.actual ? '' : ` · as of ${formatTimestamp(frame.observedAt)}`;
+    const snapshotNote = frame.live ? ' · Current snapshot' : '';
     if (!selectedPlayerId) {
       const delta = [change, changePercent].filter(Boolean).join(' ');
       const prefix = player.id === hoveredPlayerId ? '▸ ' : '';
-      return `${prefix}#${currentRank} ${player.label}: ${formatMoney(frame.y)}${delta ? ` (${delta})` : ''}${asOf}`;
+      return `${prefix}#${currentRank} ${player.label}: ${formatMoney(frame.y)}${delta ? ` (${delta})` : ''}${asOf}${snapshotNote}`;
     }
-    const lines = [`${formatMoney(frame.y)}${asOf}`];
+    const lines = [`${formatMoney(frame.y)}${asOf}${snapshotNote}`];
+    if (frame.gapBefore) lines.push('Change unavailable across missing trading days');
     if (change) lines.push(`Change: ${change}${changePercent ? ` (${changePercent})` : ''}`);
     const totalPnl = signedMoney(frame.totalPnl, formatMoney);
     const totalReturn = signedPercent(frame.totalReturn);
@@ -438,6 +453,7 @@ export const createPortfolioValueChart = ({ canvas, controls, formatTimestamp, f
             boxWidth: 10,
             boxHeight: 10,
             usePointStyle: true,
+            filter: (context) => Number.isFinite(context.raw?.y),
             itemSort: (left, right) => {
               const valueDifference = right.parsed.y - left.parsed.y;
               if (valueDifference) return valueDifference;
@@ -469,7 +485,19 @@ export const createPortfolioValueChart = ({ canvas, controls, formatTimestamp, f
             type: 'linear',
             min: initialRange.min,
             max: initialRange.max,
-            ticks: { color: '#656d76', maxTicksLimit: 8, callback: (value) => new Date(timeAxis.decompress(value)).toLocaleDateString() },
+            afterBuildTicks: (scale) => {
+              const limit = Math.max(2, Math.min(8, Math.floor(scale.width / 110) + 1));
+              scale.ticks = timeAxis.ticks(scale.min, scale.max, limit);
+            },
+            ticks: {
+              color: '#656d76',
+              maxTicksLimit: 8,
+              maxRotation: 0,
+              callback: (value) => new Date(timeAxis.decompress(value)).toLocaleDateString(undefined, {
+                timeZone: 'America/New_York', year: 'numeric', month: 'short', day: 'numeric',
+              }),
+            },
+            title: { display: true, text: 'Trading days · weekends and NYSE holidays excluded', color: '#656d76' },
             grid: { color: '#d0d7de' },
           },
           y: {
@@ -564,66 +592,40 @@ export const createPortfolioValueChart = ({ canvas, controls, formatTimestamp, f
   return {
     update({ history, users, rankings, closedIntervals }) {
       const previousRange = chart && hasAdditionalNavigation() ? currentRange() : null;
-      timeAxis = createMarketTimeAxis(
-        (Array.isArray(closedIntervals) ? closedIntervals : [])
-          .map((interval) => ({ start: timestamp(interval?.start), end: timestamp(interval?.end) }))
-          .filter((interval) => interval.start !== null && interval.end !== null),
-      );
-      const snapshotsByPlayer = normalizeHistory(history, (at) => !timeAxis.isClosed(at));
+      const calendarIntervals = (Array.isArray(closedIntervals) ? closedIntervals : [])
+        .map((interval) => ({ start: timestamp(interval?.start), end: timestamp(interval?.end) }))
+        .filter((interval) => interval.start !== null && interval.end !== null);
+      const calendarAxis = createMarketTimeAxis(calendarIntervals);
+      timeAxis = createMarketTimeAxis([...calendarIntervals, HIDDEN_HISTORY_INTERVAL]);
+      const snapshotsByPlayer = normalizeHistory(history, (at) => !calendarAxis.isClosed(at));
       const rankingsByPlayer = new Map((rankings || []).flatMap((ranking) => {
         const id = ranking?.user_id;
         return id === null || id === undefined ? [] : [[String(id), ranking]];
       }));
       const playerIds = new Set([...snapshotsByPlayer.keys(), ...rankingsByPlayer.keys(), ...Object.keys(users || {}).map(String)]);
-      const liveAt = Date.now();
-      const timestamps = [...new Set([
-        ...[...snapshotsByPlayer.values()].flatMap((snapshots) => snapshots.map((snapshot) => snapshot.time)),
-        ...(rankingsByPlayer.size && !timeAxis.isClosed(liveAt) ? [liveAt] : []),
-      ])].sort((left, right) => left - right);
+      const liveAt = now();
+      const observationsByPlayer = new Map([...playerIds].map((id) => {
+        const ranking = rankingsByPlayer.get(id);
+        const observations = [...(snapshotsByPlayer.get(id) || [])];
+        if (ranking && numeric(ranking.total_value) !== null
+          && (liveAt < HIDDEN_HISTORY_INTERVAL.start || liveAt >= HIDDEN_HISTORY_INTERVAL.end)) {
+          observations.push({
+            time: liveAt, value: numeric(ranking.total_value), pnl: null,
+            returnPercent: numeric(ranking.pnl_percent), live: true,
+          });
+        }
+        return [id, observations];
+      }));
+      const { timestamps, framesByPlayer } = buildPortfolioTimeline(observationsByPlayer, { timeAxis, calendarAxis });
       const players = [...playerIds].sort(comparePlayerIds).map((id) => {
         const ranking = rankingsByPlayer.get(id);
-        const label = users?.[id] || ranking?.display_name || ranking?.username || id;
-        const rank = rankFor(ranking?.rank);
-        const colorIndex = colorIndexFor(id);
-        const snapshots = snapshotsByPlayer.get(id) || [];
-        const snapshotsAt = new Map(snapshots.map((snapshot) => [snapshot.time, snapshot]));
-        let lastActual = null;
-        const frames = timestamps.map((time) => {
-          const liveSnapshot = time === liveAt && ranking && numeric(ranking.total_value) !== null ? {
-            time,
-            value: numeric(ranking.total_value),
-            pnl: null,
-            returnPercent: numeric(ranking.pnl_percent),
-          } : null;
-          const actual = snapshotsAt.get(time) || liveSnapshot;
-          if (actual) {
-            const previous = lastActual;
-            lastActual = {
-              ...actual,
-              change: previous ? actual.value - previous.value : null,
-              changePercent: previous?.value ? (actual.value - previous.value) / previous.value * 100 : null,
-            };
-          }
-          if (!lastActual) return { x: timeAxis.compress(time), time, y: null };
-          return {
-            x: timeAxis.compress(time),
-            time,
-            y: lastActual.value,
-            actual: Boolean(actual),
-            observedAt: lastActual.time,
-            change: lastActual.change,
-            changePercent: lastActual.changePercent,
-            totalPnl: lastActual.pnl,
-            totalReturn: lastActual.returnPercent,
-          };
-        });
         return {
           id,
-          label: String(label),
-          rank,
-          colorIndex,
+          label: String(users?.[id] || ranking?.display_name || ranking?.username || id),
+          rank: rankFor(ranking?.rank),
+          colorIndex: colorIndexFor(id),
           returnPercent: numeric(ranking?.pnl_percent),
-          frames,
+          frames: framesByPlayer.get(id) || [],
         };
       }).sort(comparePlayers);
       model = { players, timestamps, latestTimestamp: timestamps.at(-1) ?? null };
@@ -642,9 +644,10 @@ export const createPortfolioValueChart = ({ canvas, controls, formatTimestamp, f
         borderColor: CHART_COLORS[player.colorIndex],
         portfolioColorIndex: player.colorIndex,
         backgroundColor: 'transparent',
-        tension: .25,
+        tension: 0,
+        clip: 10,
         pointRadius: 0,
-        pointHoverRadius: 5,
+        pointHoverRadius: 0,
         borderWidth: 2,
         spanGaps: true,
       }));

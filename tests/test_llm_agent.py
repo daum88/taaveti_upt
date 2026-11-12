@@ -1,6 +1,8 @@
 """Provider-routing coverage for LLM trading decisions."""
 
+import hashlib
 import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -251,3 +253,36 @@ def test_run_agent_routes_each_agent_to_its_bound_provider_and_model(monkeypatch
         ("groq", "groq-model"),
         ("ollama", "ollama-model"),
     ]
+
+
+def test_run_agent_injects_configured_horizon_into_audited_context(monkeypatch):
+    snapshot = capture_decision_input(
+        {"cycle_id": 1, "market_open": True, "stocks": []},
+        quote_fetcher=lambda _: {},
+        captured_at=datetime(2026, 10, 12, 14, tzinfo=UTC),
+    )
+    client = FakeCompletionClient()
+    client.responses["groq"] = _decision()
+    monkeypatch.setattr(llm_agent.User, "get_by_username", lambda _: _agent("groq", "test-model"))
+    events = []
+
+    for end_date, remaining in [("2026-11-30", 49), ("2026-11-27", 46)]:
+        decision = llm_agent.run_agent(
+            "agent",
+            [],
+            [],
+            10_000,
+            10_000,
+            decision_input=snapshot,
+            settings=load_settings({"EXPERIMENT_END_DATE": end_date}),
+            client=client,
+            decision_audit=events.append,
+        )
+        context = client.calls[-1][3]
+        assert decision["decision"] == "BUY"
+        assert f"Experiment end date: {end_date}" in context
+        assert "Context date: 2026-10-12" in context
+        assert f"Remaining horizon: {remaining} calendar days" in context
+        assert events[-1]["context_hash"] == hashlib.sha256(context.encode()).hexdigest()
+
+    assert events[0]["context_hash"] != events[1]["context_hash"]

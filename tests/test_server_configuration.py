@@ -135,6 +135,7 @@ def test_portfolio_routes_use_the_injected_query_module():
             "realized_pnl": 0,
             "holdings": [],
             "holdings_count": 0,
+            "valuation_warnings": [],
             "rank": 1,
         }
     ]

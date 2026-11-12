@@ -38,15 +38,21 @@ Taustatöö käivitub serveri käivitamisel ning seejärel vaikimisi iga kolme t
 
 Tsükkel töötab ka siis, kui turg on suletud; turu olek antakse agendile kontekstiks ning tehing märgitakse sellisel juhul vastavalt. Hinnad on andmeallika pakutavad turuhinnad, mitte garanteeritud täitmishinnad.
 
+Hindade värskust kontrollitakse andmeallika hinnatempli, mitte päringu kellaaja järgi. Avatud turul peab ajavööndiga minutiküünal olema sama New Yorgi päeva oma ja kuni viis minutit vana (lubatud kellanihe kuni üks minut). Suletud turul nõutakse viimase lõppenud NYSE sessiooni päevaküünalt; auditisse salvestatakse eraldi päringu aeg (`captured_at`) ja hinna aeg (`quoted_at`). Kuupäevata `fast_info`/eelmise sulgemise varuhinda täitmiseks ei kasutata.
+
 ### 3. Tehisaru roll
 
 LLM ei kirjuta andmebaasi otse ega otsusta lõplikku täitmist. Ta tagastab struktureeritud ettepaneku: sümbol, tegevus, osakaal ja põhjendus. Keskne täitmismootor valideerib selle ning võib ostusummat piirata või tehingu tagasi lükata.
 
-Ühe mudeli strateegiakontode pakkujad on DeepSeek (vaikimisi), Groq ja kohalik Ollama. Enne andmebaasi loomist valitakse `LLM_PROVIDER`-i ja vastava mudelimuutujaga neile üks ühine mudel. Komiteekonto kasutab eraldi pi protsessi kaudu GitHub Copiloti OAuth-autentimist: vaikimisi on nõustajad `claude-opus-4.8`, `gpt-5.6-terra` ja `kimi-k3` ning eesistuja `gpt-5.6-sol`. Kõik mudelisidumised, mudelipõhised vastused, räsidega sisendid ja lõplik otsus talletatakse auditiks. Iga välise pi-kõne juures talletatakse ka pi seansi ID, täielik tokenikasutuse JSON ja pi mudelikataloogi hinnal põhinev hinnanguline USD-kulu; komitee kogukulu on kõigi selle partii mudelisammude summa, sealhulgas võimaliku riskivarumudeli kõne. Tellimuspõhise GitHub Copiloti puhul on see võrreldav hinnang, mitte tingimata tegelik arvesumma. Ükski mudel ei kirjuta andmebaasi ega kasuta pi faili-, shelli- või muid tööriistu.
+Ühe mudeli strateegiakontode pakkujad on DeepSeek (vaikimisi), Groq ja kohalik Ollama. Enne andmebaasi loomist valitakse `LLM_PROVIDER`-i ja vastava mudelimuutujaga neile üks ühine mudel. Komiteekonto kasutab eraldi pi protsessi kaudu GitHub Copiloti OAuth-autentimist: vaikimisi on nõustajad `claude-opus-5.5`, `gpt-5.6-terra` ja `gpt-6-sol` ning eesistuja `gpt-6-astra`. Kõik mudelisidumised, mudelipõhised vastused, räsidega sisendid ja lõplik otsus talletatakse auditiks. Iga välise pi-kõne juures talletatakse ka pi seansi ID, täielik tokenikasutuse JSON ja pi mudelikataloogi hinnal põhinev hinnanguline USD-kulu; komitee kogukulu on kõigi selle partii mudelisammude summa, sealhulgas võimaliku riskivarumudeli kõne. Tellimuspõhise GitHub Copiloti puhul on see võrreldav hinnang, mitte tingimata tegelik arvesumma. Ükski mudel ei kirjuta andmebaasi ega kasuta pi faili-, shelli- või muid tööriistu.
 
 Komitee vajab vähemalt kahte kehtivat nõustajaettepanekut, millest üks peab olema sõltumatu riskihinnang. Riskinõustaja vea või vigase vastuse korral proovib süsteem eraldi varumudelit (`PI_COPILOT_RISK_FALLBACK_MODEL`, vaikimisi `gpt-5.4`); ka varumudeli ebaõnnestumisel eesistujat ei käivitata ega tehinguid lubata. Ebaõnnestunud ja asendavad mudelisammud jäävad auditisse ning kuvatakse viimase partii juures. Komitee müük-ost rotatsioonis ei proovita ostu, kui eelnev müük ebaõnnestus. Need on töökindluse parandused, mitte tootluse garantii; autonoomse konto investeerimispiirangud ei muutu.
 
 ### Uurimismetoodika
+
+**Uurimisperiood lõpeb 30. novembril 2026**, kaasa arvatud (`America/New_York`); varasem 9–12 kuu plaan ei kehti enam. Lõpptulemust hinnatakse selle kuupäeva portfelli turuväärtuse järgi, mitte ainult realiseeritud kasumi põhjal. Positsioone ei pea lõppkuupäeva tõttu sundmüüma.
+
+AI otsustuskontekst sisaldab lõppkuupäeva ja järelejäänud kalendripäevade arvu. Otsustuspartiis arvutatakse see kõigile kontodele sama muutumatu turuhetktõmmise aja järgi; vestluses, portfelli koostamisel ja süvaanalüüsis kasutatakse jooksva päeva kuupäeva. Agendid arvestavad lühema horisondi, tehingutasude ja riskiga, säilitades oma strateegia ning piirangud; tähtajast hilisemale perioodile tuginev investeerimistees ei ole uurimuse tootluse alus. `EXPERIMENT_END_DATE` seadistab konteksti, kuid ei peata serverit ega blokeeri tehinguid automaatselt.
 
 Võrdlus sisaldab seitset sama mudeliga strateegiakontot, üht mitme mudeli komiteekontot, inimkontot ja passiivset indeksikontot. Kõik saavad sama partii muutumatu turuhetktõmmise ja alluvad samale täitmismootorile, kuid komitee kasutab ühe otsuse jaoks tavaliselt nelja mudelisammu ning vajadusel täiendavat riskivarumudelit ja korduskatseid. Tulemuste tõlgendamisel käsitletakse komiteed eraldi **AI Ensemble** rühmana, sest selle mudelivalik ja arvutusressurss erinevad ühe mudeli kontodest. Seetõttu ei saa komitee paremat või halvemat tootlust omistada ainult investeerimisstrateegiale.
 
@@ -81,9 +87,52 @@ P&L kokku            = portfelli koguväärtus − 10 000 USD
 P&L %                = P&L kokku / 10 000 USD × 100
 ```
 
-Avatud positsiooni väärtus on kogus × viimane saadaval olev turuhind. Kui värsket hinda ei õnnestu saada, kasutatakse positsiooni keskmist ostuhinda, et portfelli saaks endiselt kuvada. Realiseeritud P&L on varem müüdud positsioonide kasumi või kahjumi summa; see on eraldi näitaja ning **ei ole** järjestuse alus.
+Avatud positsiooni väärtus on kogus × viimane saadaval olev turuhind. Kui värsket hinda ei õnnestu saada, kasutatakse kuvamisel viimast talletatud hinnasõela hinda ja selle puudumisel positsiooni keskmist ostuhinda. Realiseeritud P&L on varem müüdud positsioonide kasumi või kahjumi summa; see on eraldi näitaja ning **ei ole** järjestuse alus.
 
-Kontod sorditakse koguväärtuse järgi kahanevalt: suurima koguväärtusega konto on kohal 1. Seega ei võida kõige rohkem tehinguid teinud ega suurima protsendilise tootlusega konto, vaid konto, mille portfell on arvutushetkel kõige rohkem väärt. Veebilehe värskendamine ei kirjuta edetabeli ajalugu; hetkeseisud salvestatakse pärast edukat tehingut ja pärast lõppenud tsüklit. Vaikimisi hoitakse iga kasutaja kohta kuni 720 viimast hetkeseisu.
+Kontode väärtused ja tootlus on **simulatsiooni tulemused**. Konto tegutseb talle antud andmete põhjal ning tehtud tehingud, rahajäägid ja positsioonid jäävad simulatsiooni ametlikuks kirjeks. Värske hinna puudumisel kasutatakse kuvamisel viimast talletatud hinda ja selle puudumisel keskmist ostuhinda; konto juures ega graafikul ei kuvata **Provisional** märgistust või eraldi katkendjoont. API `valuation_warnings` ja ajaloo `provisional` jäävad auditi metaandmeteks, mida kasutajaliides ei kasuta konto staatuse ega joone stiili määramiseks. See ei kinnita hindade vastavust tegelikule turule ega muuda täitmiste värskusnõudeid.
+
+Graafik ja tabeli minigraafikud ühendavad olemasolevad vaatlused üle puuduvate NYSE kauplemispäevade ilma tühjade joonekatkestusteta. Ühendusjoon on visuaalne abijoon, mitte salvestatud või kontrollitud vahepealne väärtus; puuduvad väärtused jäävad puuduvaks ning sellise lünga kohta ei arvutata hinnangulist tootluse muutust. Nädalavahetused ja börsipühad ei ole andmelüngad; graafikust käsitsi peidetud kuupäevad ei muuda lähteandmete täielikkust. Kontrollimata ajaloolise täitmise järel märgitakse säilitatud punktid API-s auditi jaoks `provisional=true`, kuid kõigi kontode simulatsioonitulemused kuvatakse sama pideva joone stiiliga. Hetkeväärtus (ka suletud turul) ühendatakse viimase vaatlusega, kuid see ei ole päevane sulgemispunkt. Jooned on sirged ja ilma punktimarkeriteta ka kursori all; hommikuseid või päevasiseseid vaatlusi ei nimetata tagantjärele sulgemishindadeks. Need on ainult kuvamise ja kirjutusteta ajalookvaliteedi märgistuse reeglid; tehinguid ja salvestatud väärtusi ei muudeta.
+
+Kontod sorditakse koguväärtuse järgi kahanevalt: suurima koguväärtusega konto on kohal 1. Seega ei võida kõige rohkem tehinguid teinud ega suurima protsendilise tootlusega konto, vaid konto, mille portfell on arvutushetkel kõige rohkem väärt. Veebilehe värskendamine ei kirjuta edetabeli ajalugu; graafiku viimane punkt võib olla salvestamata hetkeseis. Hetkeseisud salvestatakse pärast edukat tehingut või otsustuspartiid. Ajastatud värskendus salvestab iga kasutaja esimese täieliku hinnangu UTC päeva kohta. Puuduv või vigane hind jätab salvestamata ainult seda instrumenti hoidva konto, mitte teiste kontode ajaloo; puuduvaid kontosid proovitakse sama päeva järgmistel värskendustel uuesti. Kuvamise varuhindu ajalukku ei salvestata. Vaikimisi hoitakse iga kasutaja kohta kuni 720 viimast hetkeseisu.
+
+Hiljutisi puuduvaid hommikuseid punkte saab kontrollida ja taastada talletatud hinnasõela hindade ning tehingulogi põhjal:
+
+```bash
+python scripts/backfill_leaderboard_history.py 2026-10-08 2026-10-09
+# Lisa --apply ainult pärast kontrolltulemuste ülevaatamist.
+```
+
+Kontrollitud vigase hinnatee korral saab mõjutatud konto graafiku taastada eraldi tööriistaga:
+
+```bash
+python scripts/repair_quote_history.py breakout PSKY 9.775 --evidence "Kontrollitud andmeallika tõendid"
+```
+
+Lisa `--apply` alles pärast kirjutusteta kontrolli ülevaatamist ning ainult siis, kui otsustuspartiid ei tööta. Tööriist loob varukoopia ja JSON-raporti, säilitab mõjutatud originaalpunktid tabelis `valuation_quarantine` ning taastab muutmata tehingulogi ja täielike päevahindade alusel ainult tegelike sessioonisulgemiste punktid. Puuduvad hinnad jäävad lünkadeks. Kontrollimata täitmised märgitakse tabelis `execution_integrity_issues`; ostu-/müügihindu, rahajääke ega positsioone ei kirjutata ümber. See on konservatiivne graafikuparandus, mitte uute tehinguhindade väljamõtlemine.
+
+Aluseks olevaid turuhinnavaatlusi saab eraldi kontrollida ja parandada, säilitades **kõik tehtud tehingud muutmata**:
+
+```bash
+python scripts/repair_market_quotes.py PSKY
+```
+
+`--apply` nõuab peatatud turuvärskendusi ja otsustuspartiisid ning loob esmalt varukoopia. Suletud turu hinnad taastatakse täielikest sessiooniküünaldest koos tegeliku sulgemisaja ja päevamahuga. Päevase hinnavahemikuga vastuolus olevad turu lahtioleku vaatlused arhiveeritakse, mitte ei asendata väljamõeldud minutihindadega. Kõik originaalid ja põhjendused säilivad tabelis `market_price_repairs`; puuduvate lähteandmete puhul kirjeid ei täideta. Tehingute, tasude, rahajääkide, positsioonide, otsuste ega täitmisauditite sisu see tööriist ei muuda. `price_snapshots.quoted_at` säilitab edaspidi ka tavapäraste hinnapäringute andmeallika ajatempli.
+
+Vaikimisi on hommikupunktide taastamine kirjutusteta kontroll; `--apply` loob esmalt SQLite-varukoopia. Taastamine nõuab eelneva seitsme päeva usaldusväärset portfellipunkti, kontrollitavat rahajäägi tehinguahelat ja iga ajaloolise positsiooni jaoks viimase lõppenud sessiooni hinnakatet. Ebakindlad kontod jäetakse vahele ning olemasolevaid päevapunkte ei dubleerita.
+
+### Instrumendi erandlik eemaldamine simulatsioonist
+
+Ainult operaatori selgesõnalisel loal saab vigase instrumendi allesolevad positsioonid eemaldada ning tagastada nende salvestatud soetusmaksumuse. See on simulatsiooni parandus, **mitte turuhinnaga müük**:
+
+```bash
+python scripts/remove_simulation_instrument.py PSKY --reason "Kasutaja kinnitatud vigase instrumendi eemaldamine"
+# Pärast eelvaate kontrollimist ja tööde lõppu:
+scripts/app.sh stop
+python scripts/remove_simulation_instrument.py PSKY --reason "Kasutaja kinnitatud vigase instrumendi eemaldamine" --apply
+scripts/app.sh start
+```
+
+Rakendamine loob enne muudatusi SQLite-varukoopia ja JSON-raporti. Iga allesoleva positsiooni kohta lisatakse eraldi `SIMULATION_REFUND` tehingulogi kirje ning audit tabelisse `simulation_position_refunds`; instrumendi eemaldamine koos operaatori, põhjuse ja algse kataloogikirjega säilib tabelis `simulation_instrument_removals`. Uut tehingutasu ei võeta ning varasemaid tasusid ei tagastata. Algseid tehinguid, täitmisauditeid, hindu ja graafikuajalugu ei muudeta. Instrumendi aktiivsus lülitatakse välja ning uued ostud blokeeritakse ka käsitsi taasaktiveerimise korral. Parandust ei arvestata müügitehingu ega realiseeritud kauplemiskasumina; veebis kuvatakse see kui **Simulation refund**. Korduv käivitamine ei lisa uut tagasimakset. Ajalooline positsiooni- ja dividendiarvestus käsitleb tagastatud kogust eemaldatuna alates paranduse hetkest.
 
 ## Simulatsiooni ja tehingute reeglid
 
@@ -154,7 +203,9 @@ scripts/app.sh status
 scripts/app.sh stop
 ```
 
-Kui `LLM_PROVIDER=ollama` ja Ollama API ei tööta veel, käivitab skript samas tmuxi seansis `ollama serve`. Skript ei paigalda Ollamat ega laadi mudelit alla; selleks kasuta üks kord `scripts/setup-ollama.sh`.
+Kui `LLM_PROVIDER=ollama` ja Ollama API ei tööta veel, käivitab skript samas tmuxi seansis `OLLAMA_NO_CLOUD=1 OLLAMA_CONTEXT_LENGTH=131072 ollama serve`: 128K kontekstiaken mahutab ka suuremad turuskannid ning hallatud Ollama ei luba pilvepäringuid ega tasulist pilvevaruvarianti. Juba töötava välise Ollama turvaseaded jäävad selle omaniku vastutusele. Skript ei paigalda Ollamat ega laadi mudelit alla; selleks kasuta üks kord `scripts/setup-ollama.sh local`, mille vaikemudel on kohalik GGUF-mudel `qwen3.5:9b-q4_K_M` (MLX-vaikemudel ei toeta praeguses Ollamas JSON-väljundirežiimi). Määra `.env`-is `LLM_PROVIDER=ollama`, `OLLAMA_MODEL=qwen3.5:9b-q4_K_M`, `OLLAMA_REASONING_EFFORT=none` ja kohaliku mudeli laadimise ning pikemate otsustussisendite jaoks `LLM_REQUEST_TIMEOUT_SECONDS=600`. `OLLAMA_REASONING_EFFORT=none` keelab Qweni peidetud mõtlemise, et 4096 väljundtokenit ei kuluks enne JSON-vastust otsa; nõutud lühike `reasoning`-selgitus jääb alles. `OLLAMA_CONTEXT_LENGTH`-i saab vajadusel `.env`-is üle kirjutada. Kohalikul inferentsil pole API-tasusid; `*-cloud` mudelid kasutavad Ollama Cloudi kasutuskrediiti ega ole tasuta kohalikud mudelid. Eraldi GitHub Copiloti komitee seadistus sellest ei muutu.
+
+`scripts/app.sh` kontrollib käivitumisel kerget `/api/cycle/status` otspunkti, mitte mudelipäringut tegevat `/api/health` otspunkti. Mudeli tegelikku kättesaadavust kontrolli eraldi `/api/health` kaudu.
 
 ### Kasulikud käsud
 
@@ -179,6 +230,22 @@ scripts/app.sh stop
 uv run python scripts/maintain_database.py --restore data/backups/portfolio-YYYYMMDDTHHMMSSffffffZ.db --apply
 ```
 
+### Serverita jagatav demo
+
+Töötava rakenduse hetkeandmed saab eksportida ühte iseseisvasse HTML-faili:
+
+```bash
+.venv/bin/python scripts/export_demo.py
+# Teine väljundkaust või server:
+.venv/bin/python scripts/export_demo.py --output demo --url http://127.0.0.1:8080
+```
+
+Ava `demo/index.html` otse ajakohases brauseris. Jaga `demo/` kausta, selle ZIP-i või ainult HTML-faili — serverit, andmebaasi ega internetti pole vaatamiseks vaja. Kaasas on edetabel, interaktiivsed ajaloograafikud, portfellid, tehingud, salvestatud AI otsused ja kuuaruanded. Andmed ja hinnad on külmutatud; kauplemine, AI käivitamine ja muud serveritoimingud puuduvad.
+
+Ekspordi ajal väldi uusi tehinguid ja AI otsustsükleid: andmed kogutakse järjestikuste lugemispäringutega, mitte ühe andmebaasitransaktsioonina. Kuni 999 aktiivsusrea korral kaasatakse kogu tehinguajalugu; 1000 rea piiri saavutamisel näitab demo piirangu hoiatust. AI otsuste ajalugu kogutakse lehekülgede kaupa tervikuna.
+
+**Enne avalikku jagamist vaata sisu üle:** demo sisaldab kontonimesid, positsioone, strateegiaid, persona-kirjeldusi ja AI/tehingute põhjendusi. Andmebaasi, `.env` faili ega ühenduse mandaate ei pakita kaasa. Täpsemad juhised on `demo/README.md` failis.
+
 ## Seadistus
 
 Kõik põhiparameetrid deklareeritakse failis `settings.py`; keskkonnamuutujad `.env` failis võivad neid üle kirjutada. `config.py` on olemasolevate moodulite ajutine ühilduvuskiht ning uus kood peab saama muutumatu `Settings`-i eksemplari kompositsioonijuurest.
@@ -190,8 +257,8 @@ Kõik põhiparameetrid deklareeritakse failis `settings.py`; keskkonnamuutujad `
 | `AGENT_MODEL_ROSTER` | — | tehniline erand seitsme strateegiakonto sidumisele; vaikimisi kasutavad need sama mudelit |
 | `AGENT_MAX_OUTPUT_TOKENS` | `4096` | ühe agendiotsuse genereeritud tokenide ülempiir; mõtlevad mudelid (nt gpt-oss) arvestavad sellesse ka varjatud mõtlemise |
 | `PI_CLI_PATH` | `pi` | komitee jaoks käivitatava pi programmi tee |
-| `PI_COPILOT_ADVISER_MODELS` | `claude-opus-4.8,gpt-5.6-terra,kimi-k3` | kolm eri GitHub Copiloti nõustajamudelit |
-| `PI_COPILOT_JUDGE_MODEL` | `gpt-5.6-sol` | komitee lõpliku otsuse mudel; peab nõustajatest erinema |
+| `PI_COPILOT_ADVISER_MODELS` | `claude-opus-5.5,gpt-5.6-terra,gpt-6-sol` | kolm eri GitHub Copiloti nõustajamudelit |
+| `PI_COPILOT_JUDGE_MODEL` | `gpt-6-astra` | komitee lõpliku otsuse mudel; peab nõustajatest erinema |
 | `PI_COPILOT_RISK_FALLBACK_MODEL` | `gpt-5.4` | riskinõustaja varumudel; peab kõigist nõustajatest ja eesistujast erinema; tühi väärtus keelab varukõne |
 | `PI_COPILOT_RETRY_ATTEMPTS` | `2` | katsete arv ühe komiteesammu kohta pakkujavea korral |
 | `PI_COPILOT_RETRY_BACKOFF_SECONDS` | `30` | ooteaeg enne uut katset; kasvab lineaarselt katsega |
@@ -202,6 +269,7 @@ Kõik põhiparameetrid deklareeritakse failis `settings.py`; keskkonnamuutujad `
 | `OPERATOR_TOKEN` | — | vähemalt 32-märgiline bearer-token mitte-kohalike operaatori tegevuste jaoks |
 | `ALLOW_INSECURE_NONLOOPBACK` | `false` | lubab mitte-kohalikud operaatori tegevused tokenita; ainult teadlik arenduserand |
 | `STARTING_BALANCE` | `10000.00` | konto algsaldo USD-des |
+| `EXPERIMENT_END_DATE` | `2026-11-30` | uurimuse viimane hindamispäev (`America/New_York`); AI otsustuskonteksti horisont, mitte automaatne kauplemiskeeld |
 | `INDEX_FUND_TICKER` | `SPY` | passiivse võrdluskonto instrument |
 | `FUNNEL_INTERVAL_HOURS` | `3` | automaatse turuandmete sõelatsükli intervall (ei tee AI otsuseid) |
 | `FUNNEL_REUSE_MAX_AGE_MINUTES` | `30` | AI otsusepartii taaskasutab sellest noorema lõpetatud sõelatsükli (`0` = alati värske) |

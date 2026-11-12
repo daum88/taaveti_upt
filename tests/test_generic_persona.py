@@ -1,6 +1,7 @@
 """Generic persona prompt/context rendering for position caps and rejection feedback."""
 
 import sys
+from datetime import UTC, date, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -8,7 +9,12 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytest
 
-from services.personas.generic import build_generic_context, build_generic_system_prompt, build_rotation_note
+from services.personas.generic import (
+    build_experiment_context,
+    build_generic_context,
+    build_generic_system_prompt,
+    build_rotation_note,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -29,6 +35,7 @@ def _decision_input(tickers):
         prices={ticker: {"price": 100, "change_percent": 0} for ticker in tickers},
         features={},
         spy_quote=None,
+        captured_at="2026-10-12T14:00:00+00:00",
     )
 
 
@@ -144,3 +151,67 @@ def test_rotation_note_replaces_the_default_final_instruction():
 
     assert "ROTATION OFFER — test" in context
     assert "Pick ONE action" not in context
+
+
+@pytest.mark.parametrize("autonomous", [False, True])
+def test_context_includes_the_shared_snapshot_horizon_without_changing_strategy(autonomous):
+    context = build_generic_context(
+        "agent",
+        {"autonomous": autonomous},
+        [],
+        [],
+        10_000,
+        10_000,
+        decision_input=_decision_input([]),
+        experiment_end_date=date(2026, 11, 30),
+        rotation_note="ROTATION OFFER — test",
+    )
+
+    assert "Experiment end date: 2026-11-30 (inclusive, America/New_York)" in context
+    assert "Context date: 2026-10-12 (America/New_York)" in context
+    assert "Remaining horizon: 49 calendar days" in context
+    assert "final mark-to-market portfolio value" in context
+    assert "does not require selling holdings or taking extra risk" in context
+    assert "ROTATION OFFER — test" in context
+
+
+@pytest.mark.parametrize(
+    ("as_of", "context_date", "remaining", "status"),
+    [
+        ("2026-10-12T02:00:00+00:00", "2026-10-11", 50, ""),
+        ("2026-11-30T04:59:59+00:00", "2026-11-29", 1, ""),
+        ("2026-11-30T05:00:00+00:00", "2026-11-30", 0, "Today is the final evaluation date."),
+        ("2026-12-01T04:59:59+00:00", "2026-11-30", 0, "Today is the final evaluation date."),
+        ("2026-12-01T05:00:00+00:00", "2026-12-01", 0, "evaluation date has passed"),
+    ],
+)
+def test_experiment_horizon_respects_new_york_dates_and_inclusive_deadline(as_of, context_date, remaining, status):
+    context = build_experiment_context(date(2026, 11, 30), as_of=datetime.fromisoformat(as_of))
+
+    assert f"Context date: {context_date}" in context
+    assert f"Remaining horizon: {remaining} calendar days" in context
+    if status:
+        assert status in context
+    else:
+        assert "final evaluation date." not in context
+        assert "evaluation date has passed" not in context
+
+
+def test_experiment_horizon_uses_current_time_for_interactive_context(monkeypatch):
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            assert tz is UTC
+            return datetime(2026, 10, 12, 14, tzinfo=UTC)
+
+    monkeypatch.setattr("services.personas.generic.datetime", FixedDatetime)
+
+    context = build_generic_context("agent", {}, [], [], 10_000, 10_000, experiment_end_date=date(2026, 11, 30))
+
+    assert "Context date: 2026-10-12" in context
+    assert "Remaining horizon: 49 calendar days" in context
+
+
+def test_experiment_horizon_rejects_naive_timestamps():
+    with pytest.raises(ValueError, match="timezone-aware"):
+        build_experiment_context(date(2026, 11, 30), as_of=datetime(2026, 10, 12))

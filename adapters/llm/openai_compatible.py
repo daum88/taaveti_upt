@@ -82,6 +82,8 @@ class OpenAICompatibleClient:
                 "temperature": self.settings.agent_temperature,
                 "max_tokens": self.settings.agent_max_output_tokens,
             }
+            if provider == "ollama" and self.settings.ollama_reasoning_effort is not None:
+                request["reasoning_effort"] = self.settings.ollama_reasoning_effort
             if json_object:
                 request["response_format"] = {"type": "json_object"}
             response = client.chat.completions.create(**request)

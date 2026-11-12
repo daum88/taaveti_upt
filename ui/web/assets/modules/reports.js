@@ -21,7 +21,7 @@ function presetRange(preset) {
   return null;
 }
 
-export function createReports({ requestJson, element, renderHtml, escapeHtml, fmt$, fmtPct, cls, replaceChart }) {
+export function createReports({ requestJson, element, renderHtml, escapeHtml, fmt$, fmtPct, cls, replaceChart, readOnly = false }) {
   let accounts = [];
   let started = false;
 
@@ -153,7 +153,7 @@ export function createReports({ requestJson, element, renderHtml, escapeHtml, fm
   }
 
   function renderAiBlock(report) {
-    if (report.account.user_type !== 'llm_agent') return '';
+    if (readOnly || report.account.user_type !== 'llm_agent') return '';
     return `
       <div class="section-title">AI assessment</div>
       <div class="report-ai">
@@ -314,5 +314,5 @@ export function createReports({ requestJson, element, renderHtml, escapeHtml, fm
     return load();
   }
 
-  return { load, preset, clearCustom, aiAnalysis };
+  return { load, render, preset, clearCustom, aiAnalysis };
 }

@@ -47,18 +47,19 @@ export function createActivity({ requestJson, element, renderHtml, escapeHtml, f
       }
       const date = timestamp ? new Date(timestamp) : null;
       const valid = date && !Number.isNaN(date.getTime());
-      const prefix = t.execution_quote_captured_at ? 'Quote' : 'Recorded';
+      const refund = t.transaction_type === 'SIMULATION_REFUND';
+      const prefix = refund ? 'Correction' : t.execution_quote_captured_at ? 'Quote' : 'Recorded';
       const timeText = valid ? date.toLocaleTimeString() : '—';
-      const titleParts = [t.execution_quote_source || 'legacy record', t.execution_market_state || 'unknown market state'];
+      const titleParts = refund ? ['Simulation cost-basis refund; not a market sale; no new fee'] : [t.execution_quote_source || 'legacy record', t.execution_market_state || 'unknown market state'];
       if (valid) titleParts.push(date.toLocaleString());
       rows.push(`
     <tr>
       <td class="hide-mobile" title="${escapeHtml(titleParts.join('; '))}">${prefix} ${escapeHtml(timeText)}</td>
       <td>${escapeHtml(t.username)}</td>
-      <td class="${transactionClass(t.transaction_type)} txn-type">${escapeHtml(t.transaction_type)}</td>
+      <td class="${transactionClass(t.transaction_type)} txn-type">${refund ? 'Simulation refund' : escapeHtml(t.transaction_type)}</td>
       <td><button type="button" class="ticker-link" data-action="open-drawer-ticker" data-arg="${escapeHtml(t.ticker)}">${escapeHtml(t.ticker)}</button></td>
       <td class="num">${fmtQty(t.quantity)}</td>
-      <td class="num">${fmt$(t.price_per_share)}</td>
+      <td class="num" title="${refund ? 'Recorded cost basis, not a market quote' : ''}">${fmt$(t.price_per_share)}</td>
       <td class="num">${fmt$(t.total_value)}</td>
       <td class="num">${t.trade_fee != null && Number.isFinite(Number(t.trade_fee)) ? fmt$(Number(t.trade_fee)) : '—'}</td>
       ${pnlCell(t, 'realized_pnl')}

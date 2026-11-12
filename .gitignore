@@ -12,9 +12,11 @@ htmlcov/
 .venv/
 venv/
 
-# Database
-data/*.db*
-data/backups/
+# Database and local runtime records
+*.db
+*.db-shm
+*.db-wal
+/data/
 
 # IDE
 .idea/
@@ -29,6 +31,10 @@ Thumbs.db
 # Logs
 /tmp/*.log
 *.log
+
+# Generated offline exports
+/demo/
+/taaveti-demo.zip
 
 # Working plan files (transient, per AGENTS.md)
 PLAN*.md

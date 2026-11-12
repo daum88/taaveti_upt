@@ -172,6 +172,7 @@ class PortfolioQueries:
                     "value": from_e8(row.total_portfolio_value_e8),
                     "pnl": from_e8(row.pnl_total_e8),
                     "pnl_percent": row.pnl_percent,
+                    "provisional": row.provisional,
                 }
             )
         return {"history": history, "users": users, "market_closed_intervals": self._closed_intervals(rows)}
@@ -208,7 +209,7 @@ class PortfolioQueries:
                     "cash": snapshot["cash_balance"],
                     "pnl_total": snapshot["pnl_total"],
                     "pnl_percent": snapshot["pnl_percent"],
-                    "total_trades": len(trades),
+                    "total_trades": sum(trade.transaction_type != "SIMULATION_REFUND" for trade in trades),
                     "buys": len(buys),
                     "sells": len(sells),
                     "total_bought": round(total_bought, 2),
@@ -285,14 +286,20 @@ class PortfolioQueries:
             },
             "stats": {
                 "dividend_income": Transaction.dividend_income_for_user(user.id),
-                "total_trades": len(all_trades),
+                "total_trades": sum(trade.transaction_type != "SIMULATION_REFUND" for trade in all_trades),
                 "buys": len(buys),
                 "sells": len(sells),
                 "total_bought": round(total_bought, 2),
                 "total_sold": round(total_sold, 2),
                 "win_rate": round(win_rate, 1),
                 "avg_trade_size": round(total_bought / len(buys), 2) if buys else 0,
-                "largest_trade": round(max(trade.total_value for trade in all_trades), 2) if all_trades else 0,
+                "largest_trade": round(
+                    max(
+                        (trade.total_value for trade in all_trades if trade.transaction_type != "SIMULATION_REFUND"),
+                        default=Decimal(),
+                    ),
+                    2,
+                ),
             },
             "analyses": [
                 {"text": analysis.analysis_text[:500], "created": analysis.created_at} for analysis in evidence.analyses

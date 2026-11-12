@@ -6,14 +6,17 @@ Exercises the pure control-flow paths without hitting the LLM.
 import asyncio
 import sqlite3
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from services import agent_service  # noqa: E402
 from services.agent_service import ServiceError, _require_agent, _strategy_config, chat, deep_analysis  # noqa: E402
+from settings import load_settings  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -90,3 +93,46 @@ def test_deep_analysis_rejects_unknown_agent():
     with pytest.raises(ServiceError) as exc:
         asyncio.run(deep_analysis("bob"))
     assert exc.value.status_code == 400
+
+
+@pytest.mark.parametrize("operation", ["chat", "deep_analysis", "build_portfolio"])
+def test_interactive_agent_prompts_include_the_injected_experiment_end_date(operation, monkeypatch):
+    monkeypatch.setattr(agent_service.Account, "get_by_user_id", lambda _: SimpleNamespace(cash_balance=10_000))
+    monkeypatch.setattr(agent_service.Holding, "all_for_user", lambda _: [])
+    monkeypatch.setattr(agent_service.Transaction, "recent_for_user", lambda *_, **__: [])
+    monkeypatch.setattr(agent_service, "compute_portfolio_snapshot", lambda _: {"total_value": 10_000})
+    monkeypatch.setattr(agent_service, "_load_watchlist", lambda _: ([], []))
+    monkeypatch.setattr(agent_service, "_research_by_ticker", lambda _: {})
+    monkeypatch.setattr(agent_service, "fetch_prices_batch", lambda _: {})
+    monkeypatch.setattr(agent_service, "is_market_open", lambda: False)
+    monkeypatch.setattr(agent_service._agent_portfolios, "record_analysis", lambda *_: None)
+    prompts = []
+
+    class Client:
+        def is_supported(self, _provider):
+            return True
+
+        def default_model(self, _provider):
+            return "test-model"
+
+        def complete_chat(self, _provider, _model, system_prompt, user_message, **_kwargs):
+            prompts.append(f"{system_prompt}\n{user_message}")
+            return None if operation == "build_portfolio" else "The evaluation horizon is short."
+
+    settings = load_settings({"EXPERIMENT_END_DATE": "2026-11-27"})
+    if operation == "chat":
+        asyncio.run(chat("agent_alpha", "What is your horizon?", settings=settings, client=Client()))
+    elif operation == "deep_analysis":
+        asyncio.run(deep_analysis("agent_alpha", settings=settings, client=Client()))
+    else:
+        with pytest.raises(ServiceError, match="LLM call failed"):
+            asyncio.run(
+                agent_service.build_portfolio(
+                    "agent_alpha", portfolio_operation=nullcontext, settings=settings, client=Client()
+                )
+            )
+
+    assert len(prompts) == 1
+    assert "Experiment end date: 2026-11-27 (inclusive, America/New_York)" in prompts[0]
+    assert "Remaining horizon:" in prompts[0]
+    assert "final mark-to-market portfolio value" in prompts[0]

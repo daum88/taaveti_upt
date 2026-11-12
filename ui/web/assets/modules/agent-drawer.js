@@ -34,6 +34,7 @@ export function createAgentDrawer({
   getDecisionBatchStatus,
   renderTradeTab,
   isTradeUser,
+  readOnly = false,
 }) {
   let currentDetail = null;
   let sectorChart = null;
@@ -44,6 +45,7 @@ export function createAgentDrawer({
   const detailCache = new Map();
 
   function accountDecisionStatusText(detail) {
+    if (readOnly) return 'Read-only snapshot · AI execution unavailable.';
     const agent = getDecisionBatchStatus()?.agents?.[detail.username];
     const status = ({
       queued: 'Queued', running: 'Running', completed: 'Completed', completed_with_errors: 'Completed with errors', failed: 'Failed', interrupted: 'Interrupted',
@@ -73,7 +75,7 @@ export function createAgentDrawer({
       renderPortfolio(d);
       renderHistory(d);
       renderTradeTab(d);
-      $('tab-btn-trade').hidden = !isTradeUser(d);
+      if (!readOnly) $('tab-btn-trade').hidden = !isTradeUser(d);
     } catch (e) {
       console.error('openDrawer failed:', e);
       $('d-sub').textContent = '';
@@ -134,7 +136,7 @@ export function createAgentDrawer({
       ${strategyHtml(d)}
       ${d.user_type === 'llm_agent' ? `<div class="decision-bar"><span class="decision-msg" id="account-decision-status">${accountDecisionStatusText(d)}</span></div>` : ''}
       ${committeeAudit}
-      ${noTradeDecision ? `<section class="committee-decision" aria-labelledby="committee-no-trade-title"><div class="committee-decision-header"><div><p class="committee-decision-eyebrow">Today’s committee decision</p><h3 class="committee-decision-title" id="committee-no-trade-title">No trade</h3></div><span class="committee-decision-header-chips">${convictionChip(noTradeDecision)}<span class="committee-decision-status">HOLD</span></span></div><p class="committee-decision-outcome" id="committee-no-trade-outcome"></p><div class="committee-rationale"><p class="committee-rationale-label">Chair rationale</p>${decisionReasonHtml(noTradeDecision) || '<p class="reason-text">The committee did not provide a rationale.</p>'}</div></section>` : ''}
+      ${noTradeDecision ? `<section class="committee-decision" aria-labelledby="committee-no-trade-title"><div class="committee-decision-header"><div><p class="committee-decision-eyebrow">${readOnly ? 'Latest saved committee decision' : 'Today’s committee decision'}</p><h3 class="committee-decision-title" id="committee-no-trade-title">No trade</h3></div><span class="committee-decision-header-chips">${convictionChip(noTradeDecision)}<span class="committee-decision-status">HOLD</span></span></div><p class="committee-decision-outcome" id="committee-no-trade-outcome"></p><div class="committee-rationale"><p class="committee-rationale-label">Chair rationale</p>${decisionReasonHtml(noTradeDecision) || '<p class="reason-text">The committee did not provide a rationale.</p>'}</div></section>` : ''}
       ${adviserSteps.length ? `<div class="section-title">Adviser viewpoints</div><div class="adviser-steps">${adviserSteps.map(adviserStepHtml).join('')}</div>` : ''}
       <div class="stat-grid">
         <div class="stat"><div class="l">Cash</div><div class="v">${fmt$(p.cash_balance)}</div></div>
@@ -172,7 +174,6 @@ export function createAgentDrawer({
     if (!sameAgent) decisionsState = { username: detail.username, items: [], done: false, loading: false, error: null };
     const requestId = ++decisionsRequestId;
     decisionsState.loading = true;
-    let shouldRender = false;
     try {
       const page = await requestJson(decisionsUrl(detail.username, null));
       if (requestId !== decisionsRequestId) return;
@@ -183,18 +184,14 @@ export function createAgentDrawer({
       if (!unchanged) {
         decisionsState.items = items;
         decisionsState.done = items.length < DECISION_PAGE_SIZE;
-        decisionsState.error = null;
-        shouldRender = true;
       }
+      decisionsState.error = null;
     } catch (e) {
       if (requestId !== decisionsRequestId) return;
-      if (!decisionsState.items.length) {
-        decisionsState.error = e.message;
-        shouldRender = true;
-      }
+      if (!decisionsState.items.length) decisionsState.error = e.message;
     }
     decisionsState.loading = false;
-    if (shouldRender) renderDecisions();
+    renderDecisions();
   }
 
   async function loadMoreDecisions() {
@@ -378,9 +375,9 @@ export function createAgentDrawer({
       ${trades.length ? trades.map(t => `
         <div class="history-item">
           <div class="history-summary">
-            <span class="txn-type ${transactionClass(t.action)}">${escapeHtml(t.action)}</span>
+            <span class="txn-type ${transactionClass(t.action)}">${t.action === 'SIMULATION_REFUND' ? 'Simulation refund' : escapeHtml(t.action)}</span>
             <button type="button" class="ticker-link" data-action="open-drawer-ticker" data-arg="${escapeHtml(t.ticker)}">${escapeHtml(t.ticker)}</button>
-            <span class="detail-meta">${fmtQty(t.quantity)} @ ${fmt$(t.price)}</span>${convictionChip({ reasoning: t.reasoning })}
+            <span class="detail-meta">${fmtQty(t.quantity)} ${t.action === 'SIMULATION_REFUND' ? 'at recorded cost basis' : '@'} ${fmt$(t.price)}</span>${convictionChip({ reasoning: t.reasoning })}
             <span class="history-total">${fmt$(t.total)}</span>
           </div>
           <div class="detail-meta history-time">${t.time ? new Date(t.time).toLocaleString() : ''}</div>

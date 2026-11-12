@@ -32,6 +32,7 @@ class ValuationPortfolio:
     cash_balance_e8: int | None
     realized_pnl: Decimal
     holdings: tuple[ValuationHolding, ...]
+    valuation_warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -104,7 +105,7 @@ class LeaderboardStore:
                 ).fetchone()["total"]
                 sells = conn.execute(
                     """SELECT COALESCE(SUM(total_value_e8), 0) AS total
-                       FROM transactions WHERE user_id = ? AND transaction_type = 'SELL'""",
+                       FROM transactions WHERE user_id = ? AND transaction_type IN ('SELL','SIMULATION_REFUND')""",
                     (user_id,),
                 ).fetchone()["total"]
                 current_cost = sum(
@@ -114,6 +115,11 @@ class LeaderboardStore:
                 realized_pnl = from_e8(sells) - (from_e8(buys) - current_cost)
             else:
                 realized_pnl = from_e8(realized["stored_realized_e8"])
+            issues = conn.execute(
+                """SELECT DISTINCT i.reason FROM execution_integrity_issues i
+                   JOIN transactions t ON t.id=i.transaction_id WHERE t.user_id=? ORDER BY i.reason""",
+                (user_id,),
+            ).fetchall()
         return ValuationPortfolio(
             user_id=user["id"],
             username=user["username"],
@@ -123,6 +129,7 @@ class LeaderboardStore:
             else "single_model",
             cash_balance_e8=account["cash_balance_e8"] if account else None,
             realized_pnl=realized_pnl,
+            valuation_warnings=tuple(row["reason"] for row in issues),
             holdings=tuple(
                 ValuationHolding(
                     ticker=row["ticker"],
@@ -155,12 +162,24 @@ class LeaderboardStore:
             rows = conn.execute("SELECT id FROM users ORDER BY id").fetchall()
         return [row["id"] for row in rows]
 
-    def retain(self, snapshots: Iterable[LeaderboardSnapshot], snapshot_at: datetime, per_user_limit: int) -> None:
+    def retain(
+        self,
+        snapshots: Iterable[LeaderboardSnapshot],
+        snapshot_at: datetime,
+        per_user_limit: int,
+        *,
+        once_per_day: bool = False,
+    ) -> int:
+        """Retain complete valuations, optionally deduplicating each user/day atomically."""
         with get_db() as conn:
-            conn.executemany(
+            inserted = conn.executemany(
                 """INSERT INTO leaderboard_snapshots
                    (user_id, total_portfolio_value_e8, cash_balance_e8, holdings_value_e8, pnl_total_e8, pnl_percent, snapshot_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                   SELECT ?, ?, ?, ?, ?, ?, ?
+                   WHERE NOT ? OR NOT EXISTS (
+                       SELECT 1 FROM leaderboard_snapshots
+                       WHERE user_id = ? AND substr(snapshot_at, 1, 10) = ?
+                   )""",
                 (
                     (
                         snapshot.user_id,
@@ -170,6 +189,9 @@ class LeaderboardStore:
                         to_e8(snapshot.pnl_total),
                         snapshot.pnl_percent,
                         snapshot_at.isoformat(),
+                        once_per_day,
+                        snapshot.user_id,
+                        snapshot_at.date().isoformat(),
                     )
                     for snapshot in snapshots
                 ),
@@ -186,6 +208,7 @@ class LeaderboardStore:
                    )""",
                 (per_user_limit,),
             )
+        return inserted.rowcount
 
     def snapshots_between(self, user_id: int, start_iso: str, end_iso: str) -> list[StoredLeaderboardSnapshot]:
         """Return one user's snapshots in [start_iso, end_iso), oldest first."""
@@ -212,13 +235,13 @@ class LeaderboardStore:
             ).fetchone()
         return _stored_snapshot(row) if row else None
 
-    def has_snapshot_on(self, snapshot_day: str) -> bool:
+    def snapshot_user_ids_on(self, snapshot_day: str) -> set[int]:
         with get_db() as conn:
-            row = conn.execute(
-                "SELECT 1 FROM leaderboard_snapshots WHERE substr(snapshot_at, 1, 10) = ? LIMIT 1",
+            rows = conn.execute(
+                "SELECT DISTINCT user_id FROM leaderboard_snapshots WHERE substr(snapshot_at, 1, 10) = ?",
                 (snapshot_day,),
-            ).fetchone()
-        return row is not None
+            ).fetchall()
+        return {row["user_id"] for row in rows}
 
     def history(self, user_id: int | None, limit: int) -> list[StoredLeaderboardSnapshot]:
         with get_db() as conn:

@@ -64,6 +64,12 @@ def test_fresh_database_uses_current_schema(database_path):
         assert conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'dividend_reversals'"
         ).fetchone()
+        assert {"execution_integrity_issues", "valuation_quarantine"} <= {
+            row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        assert "quoted_at" in _columns(conn, "execution_quote_audits")
+        assert "quoted_at" in _columns(conn, "price_snapshots")
+        assert conn.execute("SELECT COUNT(*) FROM market_price_repairs").fetchone()[0] == 0
         assert {"instrument_type", "exchange", "issuer", "category"} <= _columns(conn, "watchlist")
         assert "opened_at" in _columns(conn, "holdings")
         assert {"batch_id", "funnel_cycle_id", "captured_at", "content_hash", "serialized_snapshot"} <= _columns(
@@ -166,6 +172,33 @@ def test_v21_upgrade_adds_filing_brief_tables(database_path):
             "SELECT sql FROM sqlite_master WHERE type='table' AND name='filing_briefs'"
         ).fetchone()[0]
         assert "'ok','insufficient_text','metadata_only'" in briefs_sql
+
+
+def test_v24_upgrade_preserves_price_observations_without_inventing_timestamps(database_path):
+    init_db()
+    close_db()
+    with sqlite3.connect(database_path) as conn:
+        conn.execute("ALTER TABLE price_snapshots DROP COLUMN quoted_at")
+        conn.execute("DROP TABLE market_price_repairs")
+        conn.execute("UPDATE schema_version SET version=24")
+        conn.execute(
+            "INSERT INTO price_snapshots (id,ticker,price,snapshot_at) VALUES (1,'PSKY',9.775,'2026-10-13 13:54:00')"
+        )
+
+    init_db()
+    close_db()
+    init_db()
+
+    with sqlite3.connect(database_path) as conn:
+        assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == CURRENT_SCHEMA_VERSION
+        assert conn.execute("SELECT ticker,price,snapshot_at,quoted_at FROM price_snapshots WHERE id=1").fetchone() == (
+            "PSKY",
+            9.775,
+            "2026-10-13 13:54:00",
+            None,
+        )
+        assert conn.execute("SELECT COUNT(*) FROM market_price_repairs").fetchone()[0] == 0
+        assert not conn.execute("PRAGMA foreign_key_check").fetchall()
 
 
 def test_agent_creation_persists_model_binding(database_path):

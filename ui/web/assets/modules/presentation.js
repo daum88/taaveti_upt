@@ -20,7 +20,7 @@ export const fmt$ = (value) => `$${Number(value || 0).toLocaleString('en-US', {
 export const fmtPct = (value) => `${value >= 0 ? '+' : ''}${Number(value || 0).toFixed(2)}%`;
 export const fmtQty = (value) => Number(value || 0).toLocaleString('en-US', { maximumFractionDigits: 4 });
 export const cls = (value) => (value >= 0 ? 'pos' : 'neg');
-export const transactionClass = (type) => (type === 'BUY' || type === 'DIVIDEND' ? 'pos' : 'neg');
+export const transactionClass = (type) => type === 'SIMULATION_REFUND' ? '' : (type === 'BUY' || type === 'DIVIDEND' ? 'pos' : 'neg');
 export const initials = (value) => (value || '?').slice(0, 2).toUpperCase();
 export const formatChartTimestamp = (value) => new Date(value).toLocaleString();
 

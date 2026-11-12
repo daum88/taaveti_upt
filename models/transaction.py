@@ -18,7 +18,7 @@ class Transaction:
     id: int
     user_id: int
     ticker: str
-    transaction_type: str  # 'BUY' or 'SELL'
+    transaction_type: str  # Trades, cash dividends/fees, or explicit simulation refunds
     quantity: Decimal
     price_per_share: Decimal
     total_value: Decimal

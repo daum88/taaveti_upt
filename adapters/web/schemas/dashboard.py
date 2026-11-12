@@ -30,6 +30,7 @@ class PortfolioSnapshot(ResponseModel):
     realized_pnl: float
     holdings: list[HoldingResponse]
     holdings_count: int
+    valuation_warnings: list[str] = []
 
 
 class LeaderboardEntry(PortfolioSnapshot):
@@ -77,6 +78,7 @@ class HistoryPoint(ResponseModel):
     value: float
     pnl: float
     pnl_percent: float
+    provisional: bool = False
 
 
 class ClosedInterval(ResponseModel):

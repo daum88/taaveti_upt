@@ -1,3 +1,13 @@
+const DAY = 86_400_000;
+const marketClock = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  hourCycle: 'h23',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  fractionalSecondDigits: 3,
+});
+
 /**
  * Market-time axis: maps real timestamps to a compressed coordinate where
  * market-closed intervals (weekends, holidays) occupy zero width, and back.
@@ -65,5 +75,18 @@ export const createMarketTimeAxis = (intervals) => {
     return index !== -1 && time < spans[index].end;
   };
 
-  return { compress, decompress, isClosed };
+  const ticks = (min, max, maxTicks = 8) => {
+    if (!Number.isFinite(min) || !Number.isFinite(max) || max < min) return [];
+    const realMin = Math.floor(decompress(min));
+    const clock = Object.fromEntries(marketClock.formatToParts(realMin).map(({ type, value }) => [type, Number(value)]));
+    const elapsed = ((clock.hour * 60 + clock.minute) * 60 + clock.second) * 1000 + clock.fractionalSecond;
+    const dayStart = compress(realMin - elapsed);
+    const step = Math.max(1, Math.ceil((max - min) / DAY / Math.max(1, maxTicks - 1))) * DAY;
+    const first = dayStart + Math.ceil((min - dayStart) / DAY) * DAY;
+    const result = [];
+    for (let value = first; value <= max; value += step) result.push({ value });
+    return result.length ? result : [{ value: min }];
+  };
+
+  return { compress, decompress, isClosed, ticks };
 };

@@ -11,6 +11,7 @@ import json
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from ipaddress import AddressValueError, ip_address
 from pathlib import Path
@@ -50,6 +51,7 @@ class Settings:
     agent_model_roster: Mapping[str, tuple[str, str]]
     starting_balance: Decimal
     starting_currency: str
+    experiment_end_date: date
     index_fund_ticker: str
     funnel_interval_hours: int
     funnel_interval_seconds: int
@@ -99,6 +101,7 @@ class Settings:
     agent_temperature: float
     agent_max_output_tokens: int
     llm_request_timeout_seconds: float
+    ollama_reasoning_effort: str | None
     pi_cli_path: str
     pi_copilot_provider: str
     pi_copilot_adviser_models: tuple[str, str, str]
@@ -169,7 +172,7 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
             "https://api.groq.com/openai/v1",
             value("GROQ_MODEL", "llama-3.3-70b-versatile"),
         ),
-        # Ollama (local, completely free, zero limits)
+        # Ollama (local inference has no API charges; cloud-backed models use credits)
         "ollama": ProviderEndpointSettings(
             "ollama",
             "ollama",
@@ -179,6 +182,9 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
     }
     if llm_provider not in endpoints:
         raise ValueError(f"Unsupported LLM provider: {llm_provider}")
+    ollama_reasoning_effort = value("OLLAMA_REASONING_EFFORT", "").strip().lower() or None
+    if ollama_reasoning_effort not in {None, "none", "minimal", "low", "medium", "high", "xhigh"}:
+        raise ValueError("OLLAMA_REASONING_EFFORT is invalid")
 
     # Seeded single-model strategy accounts share one durable provider/model binding.
     # The separately classified AI Investment Committee uses the GitHub Copilot
@@ -191,12 +197,12 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
 
     adviser_models = tuple(
         model.strip()
-        for model in value("PI_COPILOT_ADVISER_MODELS", "claude-opus-4.8,gpt-5.6-terra,kimi-k3").split(",")
+        for model in value("PI_COPILOT_ADVISER_MODELS", "claude-opus-5.5,gpt-5.6-terra,gpt-6-sol").split(",")
         if model.strip()
     )
     if len(adviser_models) != 3 or len(set(adviser_models)) != 3:
         raise ValueError("PI_COPILOT_ADVISER_MODELS must contain exactly three distinct model IDs")
-    judge_model = value("PI_COPILOT_JUDGE_MODEL", "gpt-5.6-sol").strip()
+    judge_model = value("PI_COPILOT_JUDGE_MODEL", "gpt-6-astra").strip()
     if not judge_model or judge_model in adviser_models:
         raise ValueError("PI_COPILOT_JUDGE_MODEL must be non-empty and distinct from the adviser models")
     risk_fallback_model = value("PI_COPILOT_RISK_FALLBACK_MODEL", "gpt-5.4").strip()
@@ -256,6 +262,14 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         raise ValueError("FILING_SCAN_TTL_MINUTES must be at least 1")
     filing_summary_model = value("FILING_SUMMARY_MODEL", "").strip()
 
+    raw_end_date = value("EXPERIMENT_END_DATE", "2026-11-30")
+    try:
+        experiment_end_date = date.fromisoformat(raw_end_date)
+        if experiment_end_date.isoformat() != raw_end_date:
+            raise ValueError
+    except ValueError as error:
+        raise ValueError("EXPERIMENT_END_DATE must be a valid date in YYYY-MM-DD format") from error
+
     return Settings(
         # ── Paths ────────────────────────────────────────────────
         project_root=_PROJECT_ROOT,
@@ -272,6 +286,7 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         # ── Simulation Parameters ────────────────────────────────
         starting_balance=Decimal(value("STARTING_BALANCE", "10000.00")),
         starting_currency="USD",
+        experiment_end_date=experiment_end_date,
         # Passive index-fund benchmark: this user invests its entire balance
         # into a single index fund at creation and simply holds (never trades).
         index_fund_ticker=value("INDEX_FUND_TICKER", "SPY"),
@@ -349,6 +364,7 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         agent_temperature=0.6,
         agent_max_output_tokens=int(value("AGENT_MAX_OUTPUT_TOKENS", "4096")),
         llm_request_timeout_seconds=float(value("LLM_REQUEST_TIMEOUT_SECONDS", "30")),
+        ollama_reasoning_effort=ollama_reasoning_effort,
         # ── GitHub Copilot via pi: multi-model investment committee ──
         pi_cli_path=value("PI_CLI_PATH", "pi"),
         pi_copilot_provider="github-copilot",

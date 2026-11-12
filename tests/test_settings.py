@@ -1,6 +1,7 @@
 """Settings loading and FastAPI composition-root coverage."""
 
 from dataclasses import FrozenInstanceError
+from datetime import date
 
 import pytest
 
@@ -136,3 +137,27 @@ def test_funnel_cycle_stale_minutes_defaults_override_and_validation() -> None:
     assert load_settings({"FUNNEL_CYCLE_STALE_MINUTES": "45"}).funnel_cycle_stale_minutes == 45
     with pytest.raises(ValueError, match="FUNNEL_CYCLE_STALE_MINUTES must be at least 1"):
         load_settings({"FUNNEL_CYCLE_STALE_MINUTES": "0"})
+
+
+def test_experiment_end_date_defaults_to_end_of_november_and_accepts_overrides():
+    assert load_settings({}).experiment_end_date == date(2026, 11, 30)
+    assert load_settings({"EXPERIMENT_END_DATE": "2026-11-27"}).experiment_end_date == date(2026, 11, 27)
+
+
+@pytest.mark.parametrize("value", ["", "not-a-date", "2026-11-31", "2026-13-01", "20261130", "2026-W49-1"])
+def test_experiment_end_date_rejects_invalid_or_non_iso_calendar_dates(value):
+    with pytest.raises(ValueError, match="EXPERIMENT_END_DATE must be a valid date in YYYY-MM-DD format"):
+        load_settings({"EXPERIMENT_END_DATE": value})
+
+
+@pytest.mark.parametrize("effort", ["none", "minimal", "low", "medium", "high", "xhigh"])
+def test_ollama_reasoning_effort_accepts_explicit_compatibility_levels(effort):
+    assert load_settings({"OLLAMA_REASONING_EFFORT": effort}).ollama_reasoning_effort == effort
+
+
+def test_ollama_reasoning_effort_is_opt_in_normalized_and_validated():
+    assert load_settings({}).ollama_reasoning_effort is None
+    assert load_settings({"OLLAMA_REASONING_EFFORT": "  "}).ollama_reasoning_effort is None
+    assert load_settings({"OLLAMA_REASONING_EFFORT": " NONE "}).ollama_reasoning_effort == "none"
+    with pytest.raises(ValueError, match="OLLAMA_REASONING_EFFORT is invalid"):
+        load_settings({"OLLAMA_REASONING_EFFORT": "unsupported"})

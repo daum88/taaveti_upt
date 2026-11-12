@@ -351,7 +351,7 @@ export const createInstruments = ({
       </tr>`).join('');
 
       const trades = (d.recent_trades || []).map(t => `<div class="detail-row">
-        <span class="txn-type ${transactionClass(t.transaction_type)}">${escapeHtml(t.transaction_type)}</span>
+        <span class="txn-type ${transactionClass(t.transaction_type)}">${t.transaction_type === 'SIMULATION_REFUND' ? 'Simulation refund' : escapeHtml(t.transaction_type)}</span>
         <strong>${escapeHtml(t.username)}</strong>
         <span class="detail-meta">${fmtQty(t.quantity)} @ ${fmt$(t.price_per_share)}</span>
         <span class="detail-date">${t.executed_at ? new Date(t.executed_at).toLocaleDateString() : ''}</span>

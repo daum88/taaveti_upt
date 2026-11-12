@@ -87,6 +87,7 @@ def decide(
         request.market_open,
         list(request.trade_history),
         decision_input=request.decision_input,
+        experiment_end_date=settings.experiment_end_date,
     )
     market_context = _with_fundamentals(market_context, request.fundamentals)
     market_context = _with_filing_briefs(market_context, request.filing_briefs)

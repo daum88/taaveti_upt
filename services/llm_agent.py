@@ -155,6 +155,7 @@ def run_agent(
         decision_input=decision_input,
         recent_rejections=recent_rejections,
         rotation_note=rotation_note,
+        experiment_end_date=settings.experiment_end_date,
     )
 
     audit_metadata = {

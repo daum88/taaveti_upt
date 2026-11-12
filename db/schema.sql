@@ -71,7 +71,17 @@ CREATE TABLE IF NOT EXISTS price_snapshots (
     change_percent REAL,
     volume INTEGER,
     snapshot_at TIMESTAMP DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-    funnel_cycle_id INTEGER REFERENCES funnel_cycles(id)
+    funnel_cycle_id INTEGER REFERENCES funnel_cycles(id),
+    quoted_at TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS market_price_repairs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_snapshot_id INTEGER NOT NULL,
+    ticker TEXT NOT NULL,
+    original_json TEXT NOT NULL,
+    replacement_json TEXT,
+    reason TEXT NOT NULL,
+    repaired_at TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE INDEX IF NOT EXISTS idx_price_snapshots_ticker_time
     ON price_snapshots(ticker, snapshot_at);
@@ -222,7 +232,7 @@ CREATE TABLE IF NOT EXISTS transactions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     ticker TEXT NOT NULL,
-    transaction_type TEXT NOT NULL CHECK(transaction_type IN ('BUY','SELL','DIVIDEND','DIVIDEND_REVERSAL','FEE')),
+    transaction_type TEXT NOT NULL CHECK(transaction_type IN ('BUY','SELL','DIVIDEND','DIVIDEND_REVERSAL','FEE','SIMULATION_REFUND')),
     quantity_e8 INTEGER NOT NULL,
     price_per_share_e8 INTEGER NOT NULL,
     total_value_e8 INTEGER NOT NULL,
@@ -237,6 +247,22 @@ CREATE TABLE IF NOT EXISTS transactions (
 );
 CREATE INDEX IF NOT EXISTS idx_transactions_user_time
     ON transactions(user_id, executed_at);
+
+-- ── Audited simulation-only instrument removals ───────────
+CREATE TABLE IF NOT EXISTS simulation_instrument_removals (
+    ticker TEXT PRIMARY KEY,
+    actor TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    original_instrument_json TEXT NOT NULL,
+    removed_at TIMESTAMP NOT NULL
+);
+CREATE TABLE IF NOT EXISTS simulation_position_refunds (
+    transaction_id INTEGER PRIMARY KEY REFERENCES transactions(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    ticker TEXT NOT NULL REFERENCES simulation_instrument_removals(ticker),
+    original_holding_json TEXT NOT NULL,
+    UNIQUE(user_id, ticker)
+);
 
 -- ── Idempotent Orders ─────────────────────────────────────
 CREATE TABLE IF NOT EXISTS orders (
@@ -370,7 +396,21 @@ CREATE TABLE IF NOT EXISTS execution_quote_audits (
     captured_at TIMESTAMP NOT NULL,
     source TEXT NOT NULL,
     market_state TEXT NOT NULL CHECK(market_state IN ('live_market','last_close','unavailable')),
-    rejection_reason TEXT
+    rejection_reason TEXT,
+    quoted_at TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS execution_integrity_issues (
+    transaction_id INTEGER PRIMARY KEY REFERENCES transactions(id) ON DELETE CASCADE,
+    reason TEXT NOT NULL,
+    evidence_json TEXT NOT NULL,
+    detected_at TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE TABLE IF NOT EXISTS valuation_quarantine (
+    source_snapshot_id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    original_json TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    quarantined_at TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE INDEX IF NOT EXISTS idx_execution_quote_audits_decision ON execution_quote_audits(decision_audit_id, id);
 CREATE INDEX IF NOT EXISTS idx_execution_quote_audits_transaction ON execution_quote_audits(transaction_id);

@@ -20,8 +20,9 @@ env_value() {
 
 OLLAMA_API_URL="$(env_value OLLAMA_BASE_URL http://127.0.0.1:11434/v1)"
 OLLAMA_URL="${OLLAMA_API_URL%/v1}"
+OLLAMA_CONTEXT_LENGTH="$(env_value OLLAMA_CONTEXT_LENGTH 131072)"
 SERVER_PORT="$(env_value SERVER_PORT 8080)"
-SERVER_HEALTH_URL="http://127.0.0.1:${SERVER_PORT}/api/health"
+SERVER_STATUS_URL="http://127.0.0.1:${SERVER_PORT}/api/cycle/status"
 
 log() {
     printf '[taaveti] %s\n' "$*"
@@ -41,7 +42,7 @@ ollama_running() {
 }
 
 server_running() {
-    curl --fail --silent --max-time 2 "$SERVER_HEALTH_URL" >/dev/null
+    curl --fail --silent --max-time 2 "$SERVER_STATUS_URL" >/dev/null
 }
 
 wait_for() {
@@ -61,7 +62,7 @@ start() {
     command -v tmux >/dev/null || die "tmux is required"
     [[ -x "$PROJECT_DIR/.venv/bin/python" ]] || die "Virtualenv missing. Run: uv sync --locked"
 
-    if tmux has-session -t "$SESSION" 2>/dev/null; then
+    if tmux has-session -t "=$SESSION" 2>/dev/null; then
         die "Session '$SESSION' already exists. Run '$0 stop' first, or '$0 status' to inspect it."
     fi
 
@@ -69,13 +70,14 @@ start() {
     provider="$(configured_provider)"
     if [[ "$provider" == "ollama" ]] && ! ollama_running; then
         command -v ollama >/dev/null || die "Ollama is required for LLM_PROVIDER=ollama. Run: scripts/setup-ollama.sh"
+        [[ "$OLLAMA_CONTEXT_LENGTH" =~ ^[1-9][0-9]*$ ]] || die "OLLAMA_CONTEXT_LENGTH must be a positive integer"
         log "Starting Ollama in tmux session '$SESSION'..."
-        tmux new-session -d -s "$SESSION" -n "$OLLAMA_WINDOW" "cd '$PROJECT_DIR' && exec ollama serve"
+        tmux new-session -d -s "$SESSION" -n "$OLLAMA_WINDOW" "cd '$PROJECT_DIR' && exec env OLLAMA_NO_CLOUD=1 OLLAMA_CONTEXT_LENGTH=$OLLAMA_CONTEXT_LENGTH ollama serve"
         wait_for "Ollama" ollama_running
     else
         tmux new-session -d -s "$SESSION" -n "$SERVER_WINDOW"
         if [[ "$provider" == "ollama" ]]; then
-            log "Using the existing Ollama service at $OLLAMA_URL."
+            log "Using the existing Ollama service at $OLLAMA_URL; its owner must configure OLLAMA_NO_CLOUD=1 for local-only inference."
         fi
     fi
 
@@ -89,8 +91,16 @@ start() {
 }
 
 stop() {
-    if tmux has-session -t "$SESSION" 2>/dev/null; then
-        tmux kill-session -t "$SESSION"
+    if tmux has-session -t "=$SESSION" 2>/dev/null; then
+        tmux send-keys -t "$SESSION:$SERVER_WINDOW" C-c 2>/dev/null || true
+        if tmux list-windows -t "$SESSION" -F '#W' 2>/dev/null | grep -Fxq "$OLLAMA_WINDOW"; then
+            tmux send-keys -t "$SESSION:$OLLAMA_WINDOW" C-c 2>/dev/null || true
+        fi
+        for _ in {1..20}; do
+            tmux has-session -t "=$SESSION" 2>/dev/null || break
+            sleep 1
+        done
+        tmux kill-session -t "=$SESSION" 2>/dev/null || true
         log "Stopped application processes owned by tmux session '$SESSION'."
     else
         log "Session '$SESSION' is not running."
@@ -98,7 +108,7 @@ stop() {
 }
 
 status() {
-    if ! tmux has-session -t "$SESSION" 2>/dev/null; then
+    if ! tmux has-session -t "=$SESSION" 2>/dev/null; then
         log "Session '$SESSION' is not running."
         exit 1
     fi
@@ -106,9 +116,9 @@ status() {
     log "tmux windows:"
     tmux list-windows -t "$SESSION" -F '  #W: #{pane_current_command}'
     if server_running; then
-        log "Application health endpoint is responding."
+        log "Application status endpoint is responding."
     else
-        log "Application health endpoint is not responding."
+        log "Application status endpoint is not responding."
         exit 1
     fi
 }

@@ -59,7 +59,7 @@ def test_capture_decision_input_normalizes_and_hashes_one_shared_snapshot():
                 "news_headlines": ["Apple news"],
             }
         ],
-        "market_open": True,
+        "market_open": False,
         "news": {"AAPL": ["Apple news"]},
         "prices": {
             "AAPL": {"price": 200.0, "previous_close": 198, "change_percent": 1.01, "volume": 10},
@@ -126,3 +126,39 @@ def test_decision_input_is_immutable_and_context_isolated():
 def test_capture_decision_input_requires_an_aware_capture_time():
     with pytest.raises(ValueError, match="timezone-aware"):
         capture_decision_input(_funnel_result(), quote_fetcher=lambda _: {}, captured_at=datetime(2026, 7, 31, 12))
+
+
+@pytest.mark.parametrize(
+    ("captured_at", "historical_open", "expected_open"),
+    [
+        ("2026-11-09T14:29:00+00:00", True, False),
+        ("2026-11-09T14:44:00+00:00", False, True),
+        ("2026-11-09T21:05:00+00:00", True, False),
+        ("2026-11-27T18:05:00+00:00", True, False),
+        ("2026-07-03T17:00:00+00:00", True, False),
+    ],
+)
+def test_capture_uses_calendar_at_capture_not_cached_funnel_status(captured_at, historical_open, expected_open):
+    result = _funnel_result()
+    result["market_open"] = historical_open
+
+    snapshot = capture_decision_input(
+        result, quote_fetcher=lambda _: {}, captured_at=datetime.fromisoformat(captured_at)
+    )
+
+    assert snapshot.market_open is expected_open
+    assert snapshot.context()["market_open"] is expected_open
+    assert result["market_open"] is historical_open
+    assert snapshot.funnel_cycle_id == result["cycle_id"]
+    assert snapshot.prices["AAPL"]["price"] == result["stocks"][0]["price"]
+
+
+def test_capture_does_not_require_a_historical_funnel_market_status():
+    result = _funnel_result()
+    del result["market_open"]
+
+    snapshot = capture_decision_input(
+        result, quote_fetcher=lambda _: {}, captured_at=datetime(2026, 11, 9, 14, 44, tzinfo=UTC)
+    )
+
+    assert snapshot.market_open is True

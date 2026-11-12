@@ -32,7 +32,12 @@ from models.transaction import Transaction
 from models.user import User
 from services.execution_market import ExecutionMarket, ExecutionQuote
 from services.leaderboard import compute_portfolio_snapshot
-from services.personas.generic import build_generic_context, build_generic_system_prompt, merged
+from services.personas.generic import (
+    build_experiment_context,
+    build_generic_context,
+    build_generic_system_prompt,
+    merged,
+)
 from services.strategy_policy import StrategyPolicy
 from settings import Settings, load_settings
 
@@ -141,7 +146,7 @@ def _build_funnel_stocks(wl_rows, prices: dict, research_by_ticker: dict) -> lis
     return stocks
 
 
-async def _agent_context(user: User, agent_name: str, wl_limit: int = 30) -> tuple[str, str]:
+async def _agent_context(user: User, agent_name: str, wl_limit: int = 30, *, settings: Settings) -> tuple[str, str]:
     """
     Gather full portfolio + market context for an agent.
     Returns (system_prompt, portfolio_context).
@@ -190,6 +195,7 @@ async def _agent_context(user: User, agent_name: str, wl_limit: int = 30) -> tup
         snap["total_value"],
         market_open,
         trade_history,
+        experiment_end_date=settings.experiment_end_date,
     )
     return system, portfolio_context
 
@@ -224,6 +230,8 @@ async def build_portfolio(
 
     strategy = _strategy_config(user)
     build_prompt = f"""You are {user.username.upper()}, building your FIRST portfolio from scratch with $10,000 cash.
+
+{build_experiment_context(settings.experiment_end_date)}
 
 Your strategy: {user.persona_prompt or strategy["style"]}. Respect these limits: at most {strategy["max_positions"]} positions, {strategy["max_allocation"] * 100:.0f}% per position, and {strategy["cash_reserve_pct"]:.0f}% cash reserve.
 
@@ -404,7 +412,7 @@ async def deep_analysis(
     agent_name = agent_name.lower()
     user = _require_agent(agent_name)
 
-    _, portfolio_context = await _agent_context(user, agent_name, wl_limit=30)
+    _, portfolio_context = await _agent_context(user, agent_name, wl_limit=30, settings=settings)
 
     analysis_prompt = f"""DEEP PORTFOLIO ANALYSIS — produce a comprehensive strategy report as {agent_name.upper()}.
 
@@ -464,7 +472,7 @@ async def chat(
         raise ServiceError("Message required", status_code=400)
     user = _require_agent(agent_name)
 
-    system, portfolio_context = await _agent_context(user, agent_name, wl_limit=30)
+    system, portfolio_context = await _agent_context(user, agent_name, wl_limit=30, settings=settings)
 
     chat_system = f"""{system}
 

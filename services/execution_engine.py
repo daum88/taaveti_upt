@@ -17,7 +17,7 @@ from decimal import Decimal, InvalidOperation
 from functools import wraps
 
 from adapters.sqlite.connection import transaction
-from adapters.sqlite.instrument_catalogue import sectors
+from adapters.sqlite.instrument_catalogue import is_simulation_removed, sectors
 from db.money import dec, q
 from models.account import Account
 from models.holding import Holding
@@ -90,15 +90,10 @@ def auto_enforce_risk_rules(
     missing_quotes = [holding.ticker for holding, price in priced_holdings if price is None]
     if missing_quotes:
         logger.warning(
-            "Skipping risk enforcement for user %s: unavailable or invalid quotes for %s",
+            "Skipping risk enforcement for unpriced holdings of user %s: unavailable or invalid quotes for %s",
             user_id,
             ", ".join(sorted(missing_quotes)),
         )
-
-    total_value = account.cash_balance + sum(
-        (holding.quantity * price for holding, price in priced_holdings if price is not None),
-        Decimal(0),
-    )
 
     for h, price in priced_holdings:
         if price is None:
@@ -116,7 +111,7 @@ def auto_enforce_risk_rules(
                     user_id=user_id,
                     ticker=h.ticker,
                     price_per_share=price,
-                    allocation_percentage=(h.quantity * price) / total_value if total_value > 0 else 0,
+                    allocation_percentage=1.0,
                     current_prices=current_prices,
                     reasoning=f"AUTO STOP-LOSS: Position down {pnl_pct:.1f}% (cost ${h.average_cost_per_share:.2f}, now ${price:.2f}). Forced sell to protect capital.",
                     cycle_id=cycle_id,
@@ -138,7 +133,7 @@ def auto_enforce_risk_rules(
                     user_id=user_id,
                     ticker=h.ticker,
                     price_per_share=price,
-                    allocation_percentage=(h.quantity * price) / total_value if total_value > 0 else 0,
+                    allocation_percentage=1.0,
                     current_prices=current_prices,
                     reasoning=f"AUTO TAKE-PROFIT: Position up {pnl_pct:.1f}% (cost ${h.average_cost_per_share:.2f}, now ${price:.2f}). Forced sell to lock in gains.",
                     cycle_id=cycle_id,
@@ -306,6 +301,9 @@ def execute_buy(
     if not account:
         raise ExecutionError(f"No account found for user_id={user_id}")
 
+    if is_simulation_removed(ticker):
+        raise ExecutionError(f"{ticker} was removed from the simulation and cannot be purchased")
+
     # ── Guardrail: strategy-specific single-position cap ──
     total_portfolio = get_total_portfolio_value(user_id, current_prices)
     existing_holding = Holding.get_by_user_and_ticker(user_id, ticker)
@@ -402,7 +400,8 @@ def execute_sell(
 ) -> Transaction:
     """
     Execute a SELL order for a user.
-    allocation_percentage is fraction of total portfolio to sell.
+    allocation_percentage is fraction of total portfolio to sell; 1.0 exits
+    the entire position without requiring prices for unrelated holdings.
     Partial sells allowed — if holdings insufficient, sell all available.
     Ordinary automated trades enforce the fee minimum and complete near-full
     exits with uneconomic remainders; manual requests keep their requested size.
@@ -419,9 +418,12 @@ def execute_sell(
     if not holding or holding.quantity <= 0:
         raise ExecutionError(f"No holdings of {ticker} to sell")
 
-    total_portfolio = get_total_portfolio_value(user_id, current_prices)
-    target_sell_value = total_portfolio * allocation_percentage
-    target_shares = target_sell_value / price_per_share
+    if allocation_percentage == 1:
+        target_shares = holding.quantity
+    else:
+        total_portfolio = get_total_portfolio_value(user_id, current_prices)
+        target_sell_value = total_portfolio * allocation_percentage
+        target_shares = target_sell_value / price_per_share
 
     # ── Cap to available shares ──
     actual_shares = min(q(target_shares), holding.quantity)

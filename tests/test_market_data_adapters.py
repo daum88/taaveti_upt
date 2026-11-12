@@ -409,17 +409,32 @@ def test_fetch_ohlcv_batch_degrades_to_empty_on_provider_error(monkeypatch):
 # ── yfinance_quotes ───────────────────────────────────────
 
 
+@pytest.fixture(autouse=True)
+def quote_clock(monkeypatch):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, _):
+            return datetime(2026, 8, 4, 20, 30, tzinfo=UTC)
+
+    monkeypatch.setattr(yfinance_quotes, "datetime", Clock)
+
+
 def test_fetch_prices_batch_computes_change_from_prior_session(monkeypatch):
     index = pd.DatetimeIndex(["2026-08-03", "2026-08-04"])
     closes = pd.DataFrame({"AAPL": [100.0, 110.0]}, index=index)
     volumes = pd.DataFrame({"AAPL": [1000, 2000]}, index=index)
     frame = pd.concat({"Close": closes, "Volume": volumes}, axis=1)
     monkeypatch.setattr(yfinance_quotes, "is_market_open", lambda: False)
-    monkeypatch.setattr(yfinance_quotes, "latest_completed_session", lambda: date(2026, 8, 4))
     monkeypatch.setattr(yfinance_quotes.yf, "download", lambda *_a, **_k: frame)
 
     assert yfinance_quotes.fetch_prices_batch(["AAPL"]) == {
-        "AAPL": {"price": 110.0, "previous_close": 100.0, "change_percent": 10.0, "volume": 2000}
+        "AAPL": {
+            "price": 110.0,
+            "previous_close": 100.0,
+            "change_percent": 10.0,
+            "volume": 2000,
+            "quoted_at": "2026-08-04T20:00:00+00:00",
+        }
     }
 
 
@@ -428,7 +443,6 @@ def test_fetch_prices_batch_rejects_quote_older_than_latest_completed_session(mo
     closes = pd.DataFrame({"AAPL": [100.0, 110.0]}, index=index)
     frame = pd.concat({"Close": closes}, axis=1)
     monkeypatch.setattr(yfinance_quotes, "is_market_open", lambda: False)
-    monkeypatch.setattr(yfinance_quotes, "latest_completed_session", lambda: date(2026, 8, 4))
     monkeypatch.setattr(yfinance_quotes.yf, "download", lambda *_a, **_k: frame)
 
     assert yfinance_quotes.fetch_prices_batch(["AAPL"]) == {}
@@ -439,25 +453,27 @@ def test_fetch_prices_batch_rejects_forming_next_session_bar(monkeypatch):
     closes = pd.DataFrame({"AAPL": [100.0, 110.0]}, index=index)
     frame = pd.concat({"Close": closes}, axis=1)
     monkeypatch.setattr(yfinance_quotes, "is_market_open", lambda: False)
-    monkeypatch.setattr(yfinance_quotes, "latest_completed_session", lambda: date(2026, 8, 4))
     monkeypatch.setattr(yfinance_quotes.yf, "download", lambda *_a, **_k: frame)
 
     assert yfinance_quotes.fetch_prices_batch(["AAPL"]) == {}
 
 
-def test_fetch_prices_batch_skips_session_guard_while_market_open(monkeypatch):
-    index = pd.DatetimeIndex(["2026-08-04 14:30", "2026-08-04 14:31"])
-    closes = pd.DataFrame({"AAPL": [100.0, 110.0]}, index=index)
+@pytest.mark.parametrize(
+    "timestamps",
+    [
+        ["2026-08-03 14:30+00:00", "2026-08-03 14:31+00:00"],
+        ["2026-08-04 19:30+00:00", "2026-08-04 19:31+00:00"],
+        ["2026-08-04 20:30", "2026-08-04 20:31"],
+        ["2026-08-04 20:32+00:00", "2026-08-04 20:33+00:00"],
+    ],
+)
+def test_fetch_prices_batch_rejects_stale_undated_and_future_intraday_bars(monkeypatch, timestamps):
+    closes = pd.DataFrame({"AAPL": [100.0, 110.0]}, index=pd.DatetimeIndex(timestamps))
     frame = pd.concat({"Close": closes}, axis=1)
     monkeypatch.setattr(yfinance_quotes, "is_market_open", lambda: True)
-
-    def fail(_now=None):
-        raise AssertionError("session guard must not run while the market is open")
-
-    monkeypatch.setattr(yfinance_quotes, "latest_completed_session", fail)
     monkeypatch.setattr(yfinance_quotes.yf, "download", lambda *_a, **_k: frame)
 
-    assert yfinance_quotes.fetch_prices_batch(["AAPL"])["AAPL"]["price"] == 110.0
+    assert yfinance_quotes.fetch_prices_batch(["AAPL"]) == {}
 
 
 def test_fetch_prices_batch_returns_empty_without_tickers():
@@ -469,42 +485,57 @@ def test_fetch_prices_batch_degrades_to_empty_on_provider_error(monkeypatch):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(yfinance_quotes, "is_market_open", lambda: False)
-    monkeypatch.setattr(yfinance_quotes, "latest_completed_session", lambda: date(2026, 8, 4))
     monkeypatch.setattr(yfinance_quotes.yf, "download", raising)
 
     assert yfinance_quotes.fetch_prices_batch(["AAPL"]) == {}
 
 
-def test_fetch_current_prices_reads_fast_info_and_uppercases_ticker(monkeypatch):
-    class FastInfo:
-        last_price = 123.4567
-        regular_market_previous_close = 120.0
-        last_volume = 5000
+def test_fetch_current_prices_reads_verified_bars_and_uppercases_ticker(monkeypatch):
+    requested = []
 
     class Ticker:
-        def __init__(self, _ticker):
-            self.fast_info = FastInfo()
-            self.info = {}
+        def __init__(self, ticker):
+            requested.append(ticker)
 
+        def history(self, **kwargs):
+            assert kwargs == {"period": "5d", "interval": "1d", "auto_adjust": True}
+            return pd.DataFrame(
+                {"Close": [120.0, 123.4567], "Volume": [4000, 5000]},
+                index=pd.DatetimeIndex(["2026-08-03", "2026-08-04"]),
+            )
+
+    monkeypatch.setattr(yfinance_quotes, "is_market_open", lambda: False)
     monkeypatch.setattr(yfinance_quotes.yf, "Ticker", Ticker)
     monkeypatch.setattr(yfinance_quotes.time, "sleep", lambda *_a, **_k: None)
 
     assert yfinance_quotes.fetch_current_prices(["aapl"]) == {
-        "AAPL": {"price": 123.4567, "previous_close": 120.0, "change_percent": 2.8806, "volume": 5000}
+        "AAPL": {
+            "price": 123.4567,
+            "previous_close": 120.0,
+            "change_percent": 2.8806,
+            "volume": 5000,
+            "quoted_at": "2026-08-04T20:00:00+00:00",
+        }
     }
+    assert requested == ["AAPL"]
 
 
-def test_fetch_current_prices_skips_ticker_without_price(monkeypatch):
-    class FastInfo:
-        last_price = None
-        regular_market_previous_close = None
-
+@pytest.mark.parametrize("stale", [False, True])
+def test_fetch_current_prices_never_uses_undated_fast_info_fallback(monkeypatch, stale):
     class Ticker:
         def __init__(self, _ticker):
-            self.fast_info = FastInfo()
-            self.info = {}
+            self.fast_info = {"last_price": 9.775, "regular_market_previous_close": 9.775}
+            self.info = {"regularMarketPrice": 9.775}
 
+        def history(self, **_kwargs):
+            return (
+                pd.DataFrame({"Close": [9.16, 9.27]}, index=pd.DatetimeIndex(["2026-08-03", "2026-08-04"]))
+                if stale
+                else pd.DataFrame()
+            )
+
+    monkeypatch.setattr(yfinance_quotes, "is_market_open", lambda: True)
     monkeypatch.setattr(yfinance_quotes.yf, "Ticker", Ticker)
     monkeypatch.setattr(yfinance_quotes.time, "sleep", lambda *_a, **_k: None)
 
-    assert yfinance_quotes.fetch_current_prices(["AAPL"]) == {}
+    assert yfinance_quotes.fetch_current_prices(["PSKY"]) == {}

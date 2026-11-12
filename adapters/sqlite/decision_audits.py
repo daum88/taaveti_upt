@@ -26,8 +26,8 @@ def record_execution_quotes(
             quote = quotes.get(ticker)
             cursor = conn.execute(
                 """INSERT INTO execution_quote_audits
-                   (decision_audit_id, transaction_id, ticker, price, captured_at, source, market_state, rejection_reason)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                   (decision_audit_id, transaction_id, ticker, price, captured_at, source, market_state, rejection_reason, quoted_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     decision_audit_id,
                     transaction_id if quote and quote.ticker == transaction_ticker else None,
@@ -37,6 +37,7 @@ def record_execution_quotes(
                     quote.source if quote else "yfinance",
                     quote.market_state if quote else "unavailable",
                     rejection,
+                    quote.quoted_at if quote else None,
                 ),
             )
             if transaction_id and ticker == transaction_ticker:
