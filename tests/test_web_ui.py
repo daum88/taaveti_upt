@@ -1794,11 +1794,13 @@ def test_portfolio_chart_ranked_legend_focuses_one_player_and_restores_all_playe
 def test_portfolio_chart_hover_emphasizes_the_nearest_line_and_restores_all_lines(page):
     page.wait_for_function("() => Chart.getChart('lbChart')?.data.datasets.length === 3")
     canvas = page.locator("#lbChart")
+    canvas.scroll_into_view_if_needed()
     box = canvas.bounding_box()
     assert box is not None
     target = page.evaluate(
         """() => {
             const chart = Chart.getChart('lbChart');
+            const rect = chart.canvas.getBoundingClientRect();
             const datasetIndex = chart.data.datasets.findIndex(dataset => dataset.portfolioUserId === '3');
             const firstDataIndex = chart.data.datasets[datasetIndex].data.findIndex(point =>
                 point.x === Date.parse('2026-07-28T12:00:00+00:00'));
@@ -1806,15 +1808,16 @@ def test_portfolio_chart_hover_emphasizes_the_nearest_line_and_restores_all_line
                 point.x === Date.parse('2026-07-29T12:00:00+00:00'));
             const points = chart.getDatasetMeta(datasetIndex).data;
             const x = (points[firstDataIndex].x + points[laterDataIndex].x) / 2;
-            const point = chart.getDatasetMeta(datasetIndex).dataset.interpolate({x}, 'x');
-            return {x: point.x, y: point.y, width: chart.width, height: chart.height};
+            // Mouse events arrive at integer client coordinates. Interpolate at that actual x.
+            const clientX = Math.round(rect.left + x / chart.width * rect.width);
+            const pixelX = (clientX - rect.left) / rect.width * chart.width;
+            const point = chart.getDatasetMeta(datasetIndex).dataset.interpolate({x: pixelX}, 'x');
+            const clientY = Math.round(rect.top + point.y / chart.height * rect.height);
+            return {x: clientX, y: clientY};
         }"""
     )
 
-    page.mouse.move(
-        box["x"] + target["x"] / target["width"] * box["width"],
-        box["y"] + target["y"] / target["height"] * box["height"],
-    )
+    page.mouse.move(target["x"], target["y"])
     page.wait_for_function(
         """() => {
             const datasets = Chart.getChart('lbChart').data.datasets;
