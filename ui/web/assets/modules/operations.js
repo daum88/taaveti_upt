@@ -27,12 +27,13 @@ const STYLE_PRESETS = {
  *
  * @param {{
  *   requestJson: (path: string, options?: object) => Promise<unknown>,
+ *   archiveMode?: boolean,
  *   element: (id: string) => HTMLElement,
  *   loadMarketCatalogue: (options?: {force?: boolean}) => Promise<void> | void,
  *   loadLeaderboard: () => Promise<void> | void,
  * }} dependencies
  */
-export const createOperations = ({ requestJson, element, loadMarketCatalogue, loadLeaderboard }) => {
+export const createOperations = ({ requestJson, element, loadMarketCatalogue, loadLeaderboard, archiveMode = false }) => {
   const renderHistoryStatus = (status) => {
     const summary = element('data-health-summary');
     if (!summary) return;
@@ -66,14 +67,15 @@ export const createOperations = ({ requestJson, element, loadMarketCatalogue, lo
     const times = element('funnel-refresh-times');
     if (!msg || !times) return;
     if (btn) {
-      btn.disabled = status.in_progress;
+      btn.disabled = archiveMode || status.in_progress;
       btn.textContent = status.in_progress ? 'Refresh running…' : 'Refresh now';
     }
     const failed = !status.in_progress && status.last_result?.error;
-    msg.textContent = status.in_progress
-      ? 'Refresh running…'
-      : failed ? 'Last refresh failed'
-        : status.last_run ? 'Refresh complete' : 'Not run yet';
+    msg.textContent = archiveMode
+      ? 'Refresh is disabled in the archive.'
+      : status.in_progress ? 'Refresh running…'
+        : failed ? 'Last refresh failed'
+          : status.last_run ? 'Refresh complete' : 'Not run yet';
     const runLabel = status.in_progress ? 'Started' : 'Last run';
     times.textContent = `${runLabel}: ${decisionDate(status.last_run)}${status.next_run ? ` · Next scheduled: ${decisionDate(status.next_run)}` : ''}${failed ? ` · ${failed}` : ''}`;
   };
@@ -94,11 +96,12 @@ export const createOperations = ({ requestJson, element, loadMarketCatalogue, lo
     const msg = element('filing-warmup-msg');
     const times = element('filing-warmup-times');
     if (!msg || !times) return;
-    if (btn) btn.disabled = status.running;
+    if (btn) btn.disabled = archiveMode || status.running;
     const failed = !status.running && status.last_result?.error;
-    msg.textContent = status.running
-      ? 'Warmup running…'
-      : failed ? 'Last warmup failed' : status.last_run ? 'Warmup complete' : 'Not run yet';
+    msg.textContent = archiveMode
+      ? 'Warmup is disabled in the archive.'
+      : status.running ? 'Warmup running…'
+        : failed ? 'Last warmup failed' : status.last_run ? 'Warmup complete' : 'Not run yet';
     const counts = status.last_result?.counts;
     const detail = counts ? ` · ${counts.new_documents} new, ${counts.cached} cached of ${status.last_result.tickers_processed}` : '';
     times.textContent = `${status.running ? 'Started' : 'Last run'}: ${decisionDate(status.last_run)}${detail}${failed ? ` · ${status.last_result.error}` : ''}`;
@@ -123,6 +126,7 @@ export const createOperations = ({ requestJson, element, loadMarketCatalogue, lo
   };
 
   const triggerManualRefresh = async () => {
+    if (archiveMode) return;
     const btn = element('funnel-refresh-btn');
     btn.disabled = true;
     btn.textContent = 'Starting refresh…';
@@ -278,7 +282,7 @@ export const createOperations = ({ requestJson, element, loadMarketCatalogue, lo
       const poll = async () => {
         const status = await loadFunnelStatus();
         loadFilingWarmupStatus();
-        timer = setTimeout(poll, status?.in_progress ? 4_000 : 30_000);
+        if (!archiveMode) timer = setTimeout(poll, status?.in_progress ? 4_000 : 30_000);
       };
       poll();
       return () => clearTimeout(timer);

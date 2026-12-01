@@ -85,6 +85,17 @@ class DecisionAuditRecord:
 class PortfolioReadStore:
     """Hide portfolio presentation queries, ordering, and retention limits behind one local read model."""
 
+    def archived_bars(self, ticker: str, start_day: str, end_day: str) -> list[dict[str, object]]:
+        with get_db() as conn:
+            rows = conn.execute(
+                """SELECT date, open, high, low, close, COALESCE(volume, 0) AS volume
+                   FROM ohlcv_cache WHERE ticker = ? AND date BETWEEN ? AND ?
+                     AND open IS NOT NULL AND high IS NOT NULL AND low IS NOT NULL AND close IS NOT NULL
+                   ORDER BY date""",
+                (ticker, start_day, end_day),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def recent_news(self, limit: int) -> list[dict[str, object]]:
         with get_db() as conn:
             rows = conn.execute(

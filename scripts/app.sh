@@ -66,9 +66,14 @@ start() {
         die "Session '$SESSION' already exists. Run '$0 stop' first, or '$0 status' to inspect it."
     fi
 
-    local provider
+    local provider frozen
     provider="$(configured_provider)"
-    if [[ "$provider" == "ollama" ]] && ! ollama_running; then
+    frozen="$(cd "$PROJECT_DIR" && .venv/bin/python -c 'from services.trading_freeze import is_trading_frozen; from settings import load_settings; print(int(is_trading_frozen(load_settings())))')" \
+        || die "Could not determine whether the experiment is frozen."
+    if [[ "$frozen" == 1 ]]; then
+        log "Experiment ended; starting the web archive without Ollama."
+        tmux new-session -d -s "$SESSION" -n "$SERVER_WINDOW"
+    elif [[ "$provider" == "ollama" ]] && ! ollama_running; then
         command -v ollama >/dev/null || die "Ollama is required for LLM_PROVIDER=ollama. Run: scripts/setup-ollama.sh"
         [[ "$OLLAMA_CONTEXT_LENGTH" =~ ^[1-9][0-9]*$ ]] || die "OLLAMA_CONTEXT_LENGTH must be a positive integer"
         log "Starting Ollama in tmux session '$SESSION'..."

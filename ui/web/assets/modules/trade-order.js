@@ -58,11 +58,11 @@ export const createTradeOrder = ({
       .join('');
     renderHtml(element('tab-trade'), `
       <div class="trade-form">
-        <div class="seg"><button id="seg-buy" class="buy-on" data-action="set-trade-action" data-arg="BUY">Buy</button><button id="seg-sell" data-action="set-trade-action" data-arg="SELL">Sell</button></div>
+        <div class="seg"><button id="seg-buy" class="buy-on" data-action="set-trade-action" data-arg="BUY" data-live-action>Buy</button><button id="seg-sell" data-action="set-trade-action" data-arg="SELL" data-live-action>Sell</button></div>
         <div><label>Ticker</label><input id="trade-ticker" placeholder="e.g. AAPL" list="hold-list" autocomplete="off" /><datalist id="hold-list">${holdingOptions}</datalist></div>
         <div><label>Amount (USD)</label><input id="trade-amount" type="number" min="0.01" step="0.01" placeholder="500" /></div>
         <div id="trade-context" class="decision-msg">Review an instrument before placing an order.</div>
-        <button class="submit-btn" id="trade-submit" data-action="review-trade" data-arg="${escapeHtml(detail.username)}">Review order</button>
+        <button class="submit-btn" id="trade-submit" data-action="review-trade" data-live-action data-arg="${escapeHtml(detail.username)}">Review order</button>
         <div id="trade-msg"></div><div class="detail-meta">Estimated values are non-binding. The execution engine enforces all guardrails on a fresh quote.</div>
       </div>`);
     setAction(action);

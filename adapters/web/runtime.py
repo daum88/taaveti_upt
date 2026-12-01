@@ -19,6 +19,7 @@ from application.decision_batches import DecisionBatchRunner
 from application.portfolio_queries import PortfolioQueries
 from models.transaction import Transaction
 from services.scheduler import MarketRefreshScheduler
+from services.trading_freeze import is_trading_frozen
 from settings import Settings, load_settings
 
 logger = logging.getLogger(__name__)
@@ -55,7 +56,7 @@ class AppRuntime:
 
     async def start(self) -> None:
         """Recover durable work and start runtime-owned background tasks."""
-        if self._background_tasks:
+        if self._background_tasks or is_trading_frozen(self._settings):
             return
         self.decision_batch_runner.recover_interrupted()
         self.market_refresh_scheduler.start()
@@ -138,7 +139,7 @@ class AppRuntime:
             logger.info("WS disconnected (%s clients)", len(self._websocket_clients))
 
     async def _broadcast_loop(self) -> None:
-        while True:
+        while not is_trading_frozen(self._settings):
             try:
                 if self._websocket_clients:
                     rankings, market_open, transactions, news = await asyncio.to_thread(
@@ -168,7 +169,7 @@ class AppRuntime:
             await asyncio.sleep(self._settings.dashboard_refresh_seconds)
 
     async def _drain_event_queue(self) -> None:
-        while True:
+        while not is_trading_frozen(self._settings):
             try:
                 while not self._event_queue.empty():
                     event = self._event_queue.get_nowait()

@@ -25,10 +25,11 @@ const batchStatus = (week) => (week.current_batch || week.latest_batch || {}).st
  * @param {{
  *   requestJson: (path: string, options?: object) => Promise<unknown>,
  *   requestErrorType: typeof Error,
+ *   archiveMode?: boolean,
  *   onStatusChange?: (status: object) => void,
  * }} dependencies
  */
-export const createDecisionStatus = ({ requestJson, requestErrorType, onStatusChange = () => {} }) => {
+export const createDecisionStatus = ({ requestJson, requestErrorType, archiveMode = false, onStatusChange = () => {} }) => {
   let status = null;
   let pollTimer;
 
@@ -64,17 +65,21 @@ export const createDecisionStatus = ({ requestJson, requestErrorType, onStatusCh
     const today = week.days.find((day) => day.is_today);
     const batchIsToday = batch.batch_id != null && batch.batch_id === today?.batch?.batch_id;
     const doneToday = batchIsToday && (batch.status === 'completed' || batch.status === 'completed_with_errors');
-    button.disabled = running || !eligible;
+    button.disabled = archiveMode || running || !eligible;
     button.textContent = batch.status === 'failed' || batch.status === 'interrupted'
       ? 'Retry decisions'
       : 'Run decisions now';
-    message.textContent = running
-      ? `Running — ${counts.completed || 0} of ${counts.total || week.ai_account_count || 0} accounts complete${counts.failed ? ` · ${counts.failed} failed` : ''}`
-      : doneToday
-        ? `${decisionLabel(batch.status)} today · ${counts.completed || 0} completed${counts.failed ? ` · ${counts.failed} failed` : ''}`
-        : today?.state === 'due'
-          ? 'Due today — not run'
-          : 'Ready to run';
+    if (archiveMode) {
+      message.textContent = 'Decisions are disabled in the archive.';
+    } else {
+      message.textContent = running
+        ? `Running — ${counts.completed || 0} of ${counts.total || week.ai_account_count || 0} accounts complete${counts.failed ? ` · ${counts.failed} failed` : ''}`
+        : doneToday
+          ? `${decisionLabel(batch.status)} today · ${counts.completed || 0} completed${counts.failed ? ` · ${counts.failed} failed` : ''}`
+          : today?.state === 'due'
+            ? 'Due today — not run'
+            : 'Ready to run';
+    }
     times.textContent = `Last run: ${decisionDate(batch.last_completed_at || batch.last_triggered_at, week.timezone)}${batch.next_eligible_at && !eligible ? ` · Available again: ${decisionDate(batch.next_eligible_at, week.timezone)}` : ''}`;
     strip.replaceChildren(...week.days.map((day) => {
       const state = day.state;
@@ -134,6 +139,7 @@ export const createDecisionStatus = ({ requestJson, requestErrorType, onStatusCh
     trigger,
     start() {
       load();
+      if (archiveMode) return () => {};
       pollTimer = setInterval(() => {
         if (status?.current_batch?.status === 'running') load();
       }, 3_000);

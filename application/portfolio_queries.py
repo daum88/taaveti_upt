@@ -14,6 +14,7 @@ from models.transaction import Transaction
 from models.user import User
 from services.investment_committee import COMMITTEE_ACCOUNT_LABEL, committee_roster
 from services.leaderboard import compute_portfolio_snapshot, get_leaderboard
+from services.trading_freeze import freeze_boundary, is_trading_frozen
 from settings import Settings, load_settings
 
 ChartRange = Literal["1D", "1W", "1M", "3M", "6M", "1Y"]
@@ -33,6 +34,11 @@ STOCK_CHART_RANGES: dict[ChartRange, StockChartRange] = {
     "6M": {"days": 180, "interval": None},
     "1Y": {"days": 365, "interval": None},
 }
+
+
+def _snapshot_time(timestamp: str) -> datetime:
+    parsed = datetime.fromisoformat(timestamp)
+    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed
 
 
 class PortfolioNotFound(Exception):
@@ -100,7 +106,10 @@ class PortfolioQueries:
             limit=limit,
             offset=offset,
         )
-        prices = fetch_display_prices_batch([row["ticker"] for row in rows])
+        if is_trading_frozen(self._settings):
+            prices = {row["ticker"]: self._archived_price(row["ticker"]) for row in rows}
+        else:
+            prices = fetch_display_prices_batch([row["ticker"] for row in rows])
         return [
             {
                 **row,
@@ -138,7 +147,31 @@ class PortfolioQueries:
         )
         return {"instruments": rows, "total": total}
 
+    def _archived_bars(self, ticker: str, days: int) -> list[dict[str, object]]:
+        end_day = self._settings.experiment_end_date
+        start_day = end_day - timedelta(days=days - 1)
+        return cast(
+            list[dict[str, object]],
+            self._store.archived_bars(ticker.upper(), start_day.isoformat(), end_day.isoformat()),
+        )
+
+    def _archived_price(self, ticker: str) -> dict[str, object]:
+        bars = self._archived_bars(ticker, 14)
+        if not bars:
+            return {}
+        last = bars[-1]
+        previous_close = bars[-2]["close"] if len(bars) > 1 else None
+        change_percent = (dec(last["close"]) / dec(previous_close) - 1) * 100 if previous_close else 0
+        return {
+            "price": last["close"],
+            "previous_close": previous_close,
+            "change_percent": change_percent,
+            "volume": last["volume"],
+        }
+
     def ohlcv(self, ticker: str, days: int) -> list[dict[str, object]]:
+        if is_trading_frozen(self._settings):
+            return self._archived_bars(ticker, days)
         from adapters.market_data.yfinance_history import fetch_ohlcv
 
         return [
@@ -157,7 +190,8 @@ class PortfolioQueries:
 
     def history(self) -> dict[str, object]:
         history: dict[str, list[dict[str, object]]] = {}
-        rows = self._store.history()
+        cutoff = freeze_boundary(self._settings)
+        rows = [row for row in self._store.history() if _snapshot_time(row.snapshot_at) < cutoff]
         users = {
             str(user.id): COMMITTEE_ACCOUNT_LABEL
             if getattr(user, "decision_architecture", "single_model") == "multi_model"
@@ -177,12 +211,14 @@ class PortfolioQueries:
             )
         return {"history": history, "users": users, "market_closed_intervals": self._closed_intervals(rows)}
 
-    @staticmethod
-    def _closed_intervals(rows: list[HistorySnapshot]) -> list[dict[str, str]]:
+    def _closed_intervals(self, rows: list[HistorySnapshot]) -> list[dict[str, str]]:
         if not rows:
             return []
-        first_day = min(datetime.fromisoformat(row.snapshot_at).astimezone(NEW_YORK).date() for row in rows)
-        last_day = datetime.now(UTC).astimezone(NEW_YORK).date() + timedelta(days=1)
+        first_day = min(_snapshot_time(row.snapshot_at).astimezone(NEW_YORK).date() for row in rows)
+        last_day = min(
+            datetime.now(UTC).astimezone(NEW_YORK).date() + timedelta(days=1),
+            self._settings.experiment_end_date,
+        )
         return [
             {"start": start.isoformat(), "end": end.isoformat()}
             for start, end in closed_intervals_between(first_day, last_day)
@@ -325,15 +361,24 @@ class PortfolioQueries:
 
         from adapters.market_data.yfinance_history import fetch_ohlcv
         from adapters.market_data.yfinance_quotes import fetch_prices_batch
-
-        prices = fetch_prices_batch([ticker])
-        price_data = prices.get(ticker, {})
-        ohlcv = fetch_ohlcv(ticker, **STOCK_CHART_RANGES[chart_range])
-
-        self._refresh_stock_news(ticker)
         from services.news_research import brief
 
-        research = brief([ticker], as_of=datetime.now(UTC), limit=10, settings=self._settings)
+        if is_trading_frozen(self._settings):
+            price_data = self._archived_price(ticker)
+            ohlcv = self._archived_bars(ticker, STOCK_CHART_RANGES[chart_range]["days"])
+            research = brief(
+                [ticker],
+                as_of=freeze_boundary(self._settings).astimezone(UTC) - timedelta(microseconds=1),
+                limit=10,
+                summarise=False,
+                persist=False,
+                settings=self._settings,
+            )
+        else:
+            price_data = fetch_prices_batch([ticker]).get(ticker, {})
+            ohlcv = fetch_ohlcv(ticker, **STOCK_CHART_RANGES[chart_range])
+            self._refresh_stock_news(ticker)
+            research = brief([ticker], as_of=datetime.now(UTC), limit=10, settings=self._settings)
         news = research[ticker]["evidence"]
 
         holders = []

@@ -135,6 +135,7 @@ def brief(
     as_of: datetime,
     limit: int | None = None,
     summarise: bool | None = None,
+    persist: bool = True,
     settings: Settings | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Return compact, deterministic, prompt-safe evidence briefs as of time."""
@@ -150,20 +151,21 @@ def brief(
             _store.evidence(ticker, configuration.news_analysis_version, cutoff, as_of.isoformat()), citation_limit
         )
         payload = _build_brief(ticker, evidence, as_of, use_summary)
-        _store.record_brief(
-            ResearchBrief(
-                ticker=ticker,
-                as_of=payload["as_of"],
-                status=payload["status"],
-                evidence_json=_json(payload),
-                content_hash=_hash(payload),
-                signal=payload["signal"],
-                freshness_hours=payload["freshness_hours"],
-                conflicting=payload["conflicting"],
-                policy_version=configuration.news_source_policy_version,
-                summary_json=_json(payload["summary"]) if payload["summary"] else None,
+        if persist:
+            _store.record_brief(
+                ResearchBrief(
+                    ticker=ticker,
+                    as_of=payload["as_of"],
+                    status=payload["status"],
+                    evidence_json=_json(payload),
+                    content_hash=_hash(payload),
+                    signal=payload["signal"],
+                    freshness_hours=payload["freshness_hours"],
+                    conflicting=payload["conflicting"],
+                    policy_version=configuration.news_source_policy_version,
+                    summary_json=_json(payload["summary"]) if payload["summary"] else None,
+                )
             )
-        )
         result[ticker] = payload
     return result
 

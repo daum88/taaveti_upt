@@ -64,7 +64,7 @@ def _run_batch(monkeypatch, tmp_path, recent_cycle_loader):
         corporate_action_scanner=lambda: None,
         leaderboard_persister=lambda _prices: None,
         store=store,
-        settings=load_settings({}),
+        settings=load_settings({"EXPERIMENT_END_DATE": "2099-12-31"}),
     )
     runner.run(started.batch_id)
     return store, funnel_calls, captured_results, reused_result, fresh_result

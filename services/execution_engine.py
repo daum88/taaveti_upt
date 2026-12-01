@@ -24,6 +24,7 @@ from models.holding import Holding
 from models.transaction import Transaction
 from services.execution_market import ExecutionMarket
 from services.strategy_policy import StrategyPolicy
+from services.trading_freeze import TradingFrozenError, ensure_trading_open
 from settings import Settings, load_settings
 
 logger = logging.getLogger(__name__)
@@ -177,8 +178,14 @@ def atomic_trade(function):
 
     @wraps(function)
     def execute(*args, **kwargs):
-        with transaction():
-            return function(*args, **kwargs)
+        configuration = kwargs.get("settings") or load_settings()
+        kwargs["settings"] = configuration
+        try:
+            with transaction():
+                ensure_trading_open(configuration)
+                return function(*args, **kwargs)
+        except TradingFrozenError as error:
+            raise ExecutionError(str(error), error.code) from error
 
     return execute
 

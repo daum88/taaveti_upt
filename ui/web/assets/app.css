@@ -25,6 +25,16 @@
   }
   nav button.active { background: var(--panel2); color: var(--text); border-color: var(--border); }
   .container { max-width: 1320px; margin: 0 auto; padding: 24px; }
+  .archive-notice { margin: 0; padding: 8px 24px; background: var(--panel2); color: var(--muted); border-bottom: 1px solid var(--border); }
+  [data-archive-end-date] button[data-live-action]:disabled {
+    background: #eaeef2;
+    border: 1px dashed #8c959f;
+    border-radius: 6px;
+    color: #57606a;
+    opacity: 1;
+    cursor: not-allowed;
+  }
+  [data-archive-end-date] button[data-live-action]:disabled::after { content: " · Locked"; font-size: .85em; font-weight: 600; }
 
   .data-health-summary { margin: 8px 0; padding: 8px 10px; border-left: 4px solid var(--green); border-radius: 6px; background: var(--panel2); overflow-wrap: anywhere; }
   .data-health-summary.warning { border-left-color: var(--gold); background: #fff8c5; }

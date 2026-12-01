@@ -29,6 +29,7 @@ from adapters.llm.pi_copilot import PiCopilotClient, PiCopilotError
 from adapters.news_data import sec_edgar
 from adapters.news_data.errors import NewsSourceError
 from adapters.sqlite.filing_briefs import FilingBriefsStore
+from services.trading_freeze import is_trading_frozen
 from settings import Settings, load_settings
 
 logger = logging.getLogger(__name__)
@@ -118,9 +119,9 @@ class FilingBriefRefresher:
         self._last_run_result: dict[str, Any] | None = None
 
     def trigger(self, tickers: Iterable[str]) -> bool:
-        """Start a detached warmup over tickers, or return False when one is running."""
+        """Start a detached warmup unless one is running or the experiment has ended."""
         with self._lock:
-            if self._running:
+            if self._running or is_trading_frozen(self._settings or load_settings()):
                 return False
             self._running = True
         try:

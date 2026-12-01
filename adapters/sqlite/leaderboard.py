@@ -141,7 +141,7 @@ class LeaderboardStore:
             ),
         )
 
-    def latest_prices(self, tickers: Iterable[str]) -> dict[str, Decimal]:
+    def latest_prices(self, tickers: Iterable[str], *, before: str | None = None) -> dict[str, Decimal]:
         """Return the most recently captured funnel price per ticker, for display fallback."""
         unique_tickers = sorted({ticker for ticker in tickers if ticker})
         if not unique_tickers:
@@ -151,9 +151,11 @@ class LeaderboardStore:
             rows = conn.execute(
                 f"""SELECT p.ticker, p.price FROM price_snapshots p
                     JOIN (SELECT ticker, MAX(snapshot_at) AS latest FROM price_snapshots
-                          WHERE ticker IN ({placeholders}) GROUP BY ticker) recent
+                          WHERE ticker IN ({placeholders})
+                            AND (? IS NULL OR julianday(snapshot_at) < julianday(?))
+                          GROUP BY ticker) recent
                       ON recent.ticker = p.ticker AND recent.latest = p.snapshot_at""",
-                unique_tickers,
+                [*unique_tickers, before, before],
             ).fetchall()
         return {row["ticker"]: Decimal(str(row["price"])) for row in rows}
 

@@ -496,6 +496,88 @@ def page(server, browser_api):
     playwright.stop()
 
 
+def test_archive_keeps_action_buttons_visible_but_disabled(page, server, browser_api):
+    archive = page.context.new_page()
+    requests = []
+    errors = []
+    archive.on("pageerror", lambda error: errors.append(str(error)))
+
+    def fulfill_api(route):
+        path = urlparse(route.request.url).path
+        requests.append((route.request.method, path))
+        route.fulfill(status=200, json=browser_api(route.request.url))
+
+    archive.route("**/api/**", fulfill_api)
+    archive.route(
+        f"{server}/",
+        lambda route: route.fulfill(
+            content_type="text/html",
+            body=(WEB_DIR / "index.html").read_text().replace("<body>", '<body data-archive-end-date="2026-11-30">', 1),
+        ),
+    )
+    try:
+        archive.goto(server)
+        archive.wait_for_selector("#archive-notice")
+        assert "2026-11-30" in archive.locator("#archive-notice").inner_text()
+        archive.wait_for_function(
+            """() => ['batch-decision-msg', 'funnel-refresh-msg', 'filing-warmup-msg']
+                .every(id => document.getElementById(id).textContent.includes('disabled'))"""
+        )
+        for selector in (
+            "#nav-add",
+            "#nav-instruments",
+            "#batch-decision-btn",
+            "#funnel-refresh-btn",
+            "#filing-warmup-btn",
+        ):
+            button = archive.locator(selector)
+            assert button.is_visible()
+            assert button.is_disabled()
+            button.dispatch_event("click")
+
+        for selector in ("#nav-add", "#batch-decision-btn"):
+            button = archive.locator(selector)
+            assert button.evaluate("(button) => getComputedStyle(button).borderTopStyle") == "dashed"
+            assert "Locked" in button.evaluate("(button) => getComputedStyle(button, '::after').content")
+        assert (
+            archive.locator("#nav-reports").evaluate("(button) => getComputedStyle(button).borderTopStyle") != "dashed"
+        )
+
+        archive.locator("#lb-body tr[data-arg='taavet']").click()
+        trade = archive.locator("#tab-btn-trade")
+        trade.wait_for()
+        assert trade.is_disabled()
+        trade.dispatch_event("click")
+        assert archive.locator("#tab-portfolio").is_visible()
+        assert archive.locator("#trade-submit").is_disabled()
+        assert archive.locator("#trade-confirm-submit").is_disabled()
+
+        archive.locator("#tab-portfolio button.ticker-link").first.click()
+        trade_instrument = archive.locator("button[data-action='trade-instrument']")
+        trade_instrument.wait_for()
+        assert trade_instrument.is_disabled()
+        trade_instrument.dispatch_event("click")
+        assert archive.locator("button[data-action='select-stock-range']").first.is_enabled()
+        archive.locator("#stock-drawer button[data-action='close-stock-drawer']").click()
+        archive.locator("#drawer button[data-action='close-drawer']").click()
+
+        archive.locator("#nav-reports").click()
+        archive.locator("#report-account option[value='3']").wait_for(state="attached")
+        archive.locator("#report-account").select_option("3")
+        assessment = archive.locator("button[data-action='report-ai-analysis']")
+        assessment.wait_for()
+        assert assessment.is_disabled()
+        assessment.dispatch_event("click")
+        assert archive.locator("#report-body .stat-grid").first.is_visible()
+
+        archive.evaluate("window.dispatchEvent(new Event('focus'))")
+        assert archive.locator("#nav-act").is_enabled()
+        assert all(method == "GET" and path != "/api/reports/analysis" for method, path in requests)
+        assert not errors
+    finally:
+        archive.close()
+
+
 def _first_username(page):
     page.wait_for_selector("#lb-body tr td.rank", timeout=15000)
     return page.eval_on_selector_all(

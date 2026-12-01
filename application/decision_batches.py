@@ -42,6 +42,7 @@ from services.llm_agent import run_agent
 from services.market_features import capture_market_features, eligible
 from services.personas.generic import build_rotation_note
 from services.strategy_policy import StrategyPolicy
+from services.trading_freeze import ensure_trading_open, is_trading_frozen
 from settings import Settings, load_settings
 
 logger = logging.getLogger(__name__)
@@ -499,6 +500,8 @@ class DecisionBatchRunner:
 
     def start(self, now: datetime) -> dict[str, Any]:
         """Create one durable batch and dispatch its worker unless execution is blocked."""
+        if is_trading_frozen(self._settings, now):
+            return {"error": "Trading is frozen: the experiment period has ended.", "reason": "trading_frozen"}
         created = self._begin(now)
         if isinstance(created, dict):
             return created
@@ -599,8 +602,9 @@ class DecisionBatchRunner:
             nominal = start + timedelta(days=offset)
             if nominal.weekday() in schedule["weekdays"]:
                 due_day = self._next_open_day(nominal)
-                if start <= due_day < end:
-                    scheduled[due_day] = datetime.combine(due_day, schedule["time"], zone)
+                reminder_at = datetime.combine(due_day, schedule["time"], zone)
+                if start <= due_day < end and not is_trading_frozen(self._settings, reminder_at):
+                    scheduled[due_day] = reminder_at
         days = []
         for offset in range(7):
             day = start + timedelta(days=offset)
@@ -641,8 +645,10 @@ class DecisionBatchRunner:
 
     def run(self, batch_id: int) -> None:
         try:
+            ensure_trading_open(self._settings)
             result = self._recent_cycle_result()
             agents = self._agent_loader()
+            ensure_trading_open(self._settings)
             try:
                 self._corporate_action_scanner()
             except (ConnectionError, OSError, ValueError):
@@ -657,6 +663,7 @@ class DecisionBatchRunner:
             prices = {ticker: quote["price"] for ticker, quote in decision_input.prices.items()}
             self._store.record_input(batch_id, decision_input)
             for agent in agents:
+                ensure_trading_open(self._settings)
                 self._mark_agent_running(batch_id, agent.id)
                 self._publish_status()
                 try:

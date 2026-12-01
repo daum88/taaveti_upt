@@ -34,6 +34,7 @@ from models.holding import Holding
 from models.user import User
 from services.execution_engine import ExecutionError, execute_buy, execute_sell, get_total_portfolio_value
 from services.execution_market import ExecutionMarket, refresh_execution_market
+from services.trading_freeze import TradingFrozenError, ensure_trading_open
 from settings import Settings, load_settings
 
 
@@ -135,6 +136,12 @@ class Trading:
             raise TradingError(str(error)) from error
         return _preview_from_payload(payload)
 
+    def _ensure_open(self) -> None:
+        try:
+            ensure_trading_open(self._settings)
+        except TradingFrozenError as error:
+            raise TradingError(str(error), error.code) from error
+
     def execute(self, command: ConfirmOrder) -> TradeResult:
         """Execute a human order once for its client identifier and return its original fill on retries."""
         normalized = _normalized_command(command)
@@ -142,6 +149,7 @@ class Trading:
         existing = _stored_outcome(normalized.client_order_id)
         if existing is not None:
             return _replayed_or_conflict(existing, request_hash)
+        self._ensure_open()
 
         holdings = Holding.all_for_user(normalized.user_id)
         execution_market = self._market_refresher(
@@ -163,6 +171,7 @@ class Trading:
                 existing = _stored_outcome(normalized.client_order_id)
                 if existing is not None:
                     return _replayed_or_conflict(existing, request_hash)
+                self._ensure_open()
                 result = self._execute_fresh_order(normalized, execution_market)
                 _store_completed_result(normalized.client_order_id, normalized.user_id, request_hash, result)
                 return result
@@ -178,6 +187,7 @@ class Trading:
         existing = _stored_outcome(normalized.client_order_id)
         if existing is not None:
             return _replayed_or_conflict(existing, request_hash)
+        self._ensure_open()
         if execution_market.rejection:
             return _store_rejection(
                 normalized,
@@ -192,6 +202,7 @@ class Trading:
                 existing = _stored_outcome(normalized.client_order_id)
                 if existing is not None:
                     return _replayed_or_conflict(existing, request_hash)
+                self._ensure_open()
                 result = self._execute_decision(normalized, execution_market)
                 _store_completed_result(normalized.client_order_id, normalized.user_id, request_hash, result)
                 return result

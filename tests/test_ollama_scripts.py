@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import dotenv
 import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -17,7 +18,12 @@ def script_environment(tmp_path):
     scripts.mkdir()
     for name in ("app.sh", "setup-ollama.sh"):
         shutil.copy2(PROJECT_ROOT / "scripts" / name, scripts / name)
-    (tmp_path / ".env").write_text("LLM_PROVIDER=ollama\nOLLAMA_MODEL=qwen3.5:9b-q4_K_M\n")
+    (tmp_path / ".env").write_text(
+        "LLM_PROVIDER=ollama\nOLLAMA_MODEL=qwen3.5:9b-q4_K_M\nEXPERIMENT_END_DATE=2099-12-31\n"
+    )
+    (tmp_path / "services").mkdir()
+    shutil.copy2(PROJECT_ROOT / "services" / "trading_freeze.py", tmp_path / "services" / "trading_freeze.py")
+    shutil.copy2(PROJECT_ROOT / "settings.py", tmp_path / "settings.py")
     python = tmp_path / ".venv" / "bin" / "python"
     python.parent.mkdir(parents=True)
     python.symlink_to(sys.executable)
@@ -59,7 +65,12 @@ elif name == "ollama":
         command = bin_path / name
         command.write_text(mock_command)
         command.chmod(0o755)
-    env = {"PATH": f"{bin_path}:/usr/bin:/bin", "FAKE_ROOT": str(tmp_path), "HOME": str(tmp_path)}
+    env = {
+        "PATH": f"{bin_path}:/usr/bin:/bin",
+        "FAKE_ROOT": str(tmp_path),
+        "HOME": str(tmp_path),
+        "PYTHONPATH": str(Path(dotenv.__file__).resolve().parents[1]),
+    }
     return tmp_path, env
 
 
@@ -116,6 +127,15 @@ def test_app_does_not_restart_external_ollama_and_discloses_cloud_setting(script
     assert result.returncode == 0, result.stderr
     assert "owner must configure OLLAMA_NO_CLOUD=1" in result.stdout
     assert not any("ollama serve" in argument for call in calls for argument in call["args"])
+
+
+def test_frozen_app_starts_only_the_web_server_without_contacting_ollama(script_environment):
+    result, calls = run_script(script_environment, "app.sh", "start", EXPERIMENT_END_DATE="2000-01-01")
+
+    assert result.returncode == 0, result.stderr
+    sessions = [call for call in calls if call["command"] == "tmux" and call["args"][0] == "new-session"]
+    assert sessions == [{"command": "tmux", "args": ["new-session", "-d", "-s", "taaveti", "-n", "server"]}]
+    assert not any(call["command"] == "ollama" or call["args"][-1].endswith("/api/tags") for call in calls)
 
 
 def test_app_status_does_not_invoke_inference(script_environment):

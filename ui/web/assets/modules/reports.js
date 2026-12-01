@@ -157,7 +157,7 @@ export function createReports({ requestJson, element, renderHtml, escapeHtml, fm
     return `
       <div class="section-title">AI assessment</div>
       <div class="report-ai">
-        <button type="button" data-action="report-ai-analysis">Generate AI assessment</button>
+        <button type="button" data-action="report-ai-analysis" data-live-action>Generate AI assessment</button>
         <div id="report-ai-body" class="report-ai-body"></div>
       </div>`;
   }

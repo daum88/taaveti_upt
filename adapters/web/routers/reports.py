@@ -5,11 +5,13 @@ import re
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 
+from adapters.web.errors import error_response
 from adapters.web.schemas.common import error_responses
 from adapters.web.schemas.reports import MonthlyReportResponse, ReportAccount, ReportAnalysisResponse
 from services import report_narrative, reporting
+from services.trading_freeze import TRADING_FROZEN_CODE, is_trading_frozen
 
 router = APIRouter(tags=["reports"], responses=error_responses(500))
 
@@ -60,14 +62,23 @@ async def monthly_report(
     return report
 
 
-@router.get("/api/reports/analysis", response_model=ReportAnalysisResponse, responses=error_responses(404, 422, 503))
+@router.get(
+    "/api/reports/analysis", response_model=ReportAnalysisResponse, responses=error_responses(404, 409, 422, 503)
+)
 async def report_analysis(
+    request: Request,
     user_id: Annotated[int, Query()],
     month: Annotated[str | None, Query()] = None,
     start: Annotated[date | None, Query()] = None,
     end: Annotated[date | None, Query()] = None,
 ):
     """LLM-written assessment of why the account performed as it did in the period."""
+    if is_trading_frozen(request.app.state.settings):
+        return error_response(
+            "AI-generated reports are disabled after the experiment ends.",
+            status_code=409,
+            code=TRADING_FROZEN_CODE,
+        )
     start_date, end_date = _resolve_period(month, start, end)
     analysis = await asyncio.to_thread(report_narrative.build_analysis, user_id, start_date, end_date)
     if analysis is None:

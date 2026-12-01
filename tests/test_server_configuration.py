@@ -53,6 +53,10 @@ def test_favicon_is_served_as_svg():
     assert "Taaveti UPT dollar icon" in response.text
 
 
+def test_active_app_does_not_render_the_archive_marker():
+    assert "data-archive-end-date" not in TestClient(server.app).get("/").text
+
+
 def test_web_app_serves_local_assets_with_restrictive_security_headers():
     client = TestClient(server.app)
     response = client.get("/")

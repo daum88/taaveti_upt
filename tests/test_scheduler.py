@@ -222,7 +222,8 @@ def test_scheduler_uses_the_injected_settings_interval():
     from services.scheduler import MarketRefreshScheduler
     from settings import load_settings
 
-    scheduler = MarketRefreshScheduler(settings=load_settings({"FUNNEL_INTERVAL_HOURS": "2"}))
+    settings = load_settings({"EXPERIMENT_END_DATE": "2099-12-31", "FUNNEL_INTERVAL_HOURS": "2"})
+    scheduler = MarketRefreshScheduler(settings=settings)
 
     assert scheduler.status()["next_run"] is None
     scheduler._last_run_time = datetime(2026, 8, 1, 12, tzinfo=UTC)
@@ -233,7 +234,7 @@ def test_scheduler_passes_its_settings_snapshot_to_the_default_funnel(monkeypatc
     from services import scheduler as scheduler_module
     from settings import load_settings
 
-    settings = load_settings({})
+    settings = load_settings({"EXPERIMENT_END_DATE": "2099-12-31"})
     captured = []
     monkeypatch.setattr(scheduler_module, "run_funnel_cycle", lambda *, settings: captured.append(settings) or None)
     scheduler = scheduler_module.MarketRefreshScheduler(settings=settings, leaderboard_persister=lambda: None)

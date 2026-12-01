@@ -51,7 +51,8 @@ def test_every_documented_json_error_uses_the_shared_envelope():
 
 def test_non_loopback_operator_actions_require_a_bearer_token():
     token = "a" * 32
-    app = create_app(settings=load_settings({"SERVER_HOST": "0.0.0.0", "OPERATOR_TOKEN": token}))
+    settings = load_settings({"SERVER_HOST": "0.0.0.0", "OPERATOR_TOKEN": token, "EXPERIMENT_END_DATE": "2099-12-31"})
+    app = create_app(settings=settings)
     client = TestClient(app, client=("203.0.113.10", 50_000))
     assert TestClient(app).post("/api/cycle/check").status_code == 401
 
@@ -88,7 +89,8 @@ def test_non_loopback_operator_actions_require_a_bearer_token():
 
 def test_non_loopback_operator_actions_accept_the_configured_bearer_token():
     token = "a" * 32
-    app = create_app(settings=load_settings({"SERVER_HOST": "0.0.0.0", "OPERATOR_TOKEN": token}))
+    settings = load_settings({"SERVER_HOST": "0.0.0.0", "OPERATOR_TOKEN": token, "EXPERIMENT_END_DATE": "2099-12-31"})
+    app = create_app(settings=settings)
 
     class Scheduler:
         @staticmethod

@@ -9,6 +9,7 @@ from adapters.market_data.yfinance_quotes import fetch_prices_batch
 from adapters.sqlite.leaderboard import LeaderboardSnapshot, LeaderboardStore
 from db.money import dec, from_e8, q
 from services.investment_committee import COMMITTEE_ACCOUNT_LABEL
+from services.trading_freeze import freeze_boundary, is_trading_frozen
 from settings import Settings, load_settings
 
 logger = logging.getLogger(__name__)
@@ -56,7 +57,8 @@ def compute_portfolio_snapshot(
         if portfolio.cash_balance_e8 is not None
         else dec(configuration.starting_balance)
     )
-    if current_prices is None and portfolio.holdings:
+    frozen = is_trading_frozen(configuration)
+    if current_prices is None and portfolio.holdings and not frozen:
         fetched = fetch_display_prices_batch([holding.ticker for holding in portfolio.holdings])
         current_prices = {ticker: data["price"] for ticker, data in fetched.items()}
     elif current_prices is None:
@@ -65,8 +67,13 @@ def compute_portfolio_snapshot(
     valuation_warnings = list(portfolio.valuation_warnings)
     holdings_detail = []
     holdings_value = Decimal()
-    fallback_prices = _store.latest_prices(
+    fallback_tickers = [
         holding.ticker for holding in portfolio.holdings if not _is_valid_price(current_prices.get(holding.ticker))
+    ]
+    fallback_prices = (
+        _store.latest_prices(fallback_tickers, before=freeze_boundary(configuration).isoformat())
+        if frozen
+        else _store.latest_prices(fallback_tickers)
     )
     for holding in portfolio.holdings:
         quantity = from_e8(holding.quantity_e8)
@@ -76,9 +83,12 @@ def compute_portfolio_snapshot(
             current_price = dec(supplied_price)
         else:
             current_price = fallback_prices.get(holding.ticker, average_cost)
-            valuation_warnings.append(
-                f"{holding.ticker}: current quote unavailable; displayed value uses an unverified fallback."
-            )
+            if frozen and holding.ticker in fallback_prices:
+                valuation_warnings.append(f"{holding.ticker}: displayed value uses the last archived quote.")
+            else:
+                valuation_warnings.append(
+                    f"{holding.ticker}: current quote unavailable; displayed value uses an unverified fallback."
+                )
         position_value = quantity * current_price
         cost_basis = quantity * average_cost
         pnl = position_value - cost_basis
@@ -129,10 +139,13 @@ def get_leaderboard(
 ) -> list[dict]:
     """Compute and rank all users without persisting history."""
     configuration = settings or load_settings()
-    current_prices = _current_prices_for_held_tickers(
-        current_prices,
-        quote_fetcher=fetch_display_prices_batch,
-    )
+    if current_prices is None and is_trading_frozen(configuration):
+        current_prices = {}
+    else:
+        current_prices = _current_prices_for_held_tickers(
+            current_prices,
+            quote_fetcher=fetch_display_prices_batch,
+        )
     rankings = [
         snapshot
         for user_id in _store.user_ids()
@@ -184,13 +197,17 @@ def persist_leaderboard_snapshots(
 ) -> list[dict]:
     """Retain each completely quoted portfolio without blocking other users."""
     configuration = settings or load_settings()
+    if is_trading_frozen(configuration):
+        return get_leaderboard(current_prices, settings=configuration)
     current_prices = _current_prices_for_held_tickers(current_prices)
     rankings = get_leaderboard(current_prices, settings=configuration)
-    _store.retain(
-        _snapshot_writes(_complete_rankings(rankings, current_prices)),
-        datetime.now(UTC),
-        configuration.leaderboard_snapshot_retention_per_user,
-    )
+    snapshot_at = datetime.now(UTC)
+    if not is_trading_frozen(configuration, snapshot_at):
+        _store.retain(
+            _snapshot_writes(_complete_rankings(rankings, current_prices)),
+            snapshot_at,
+            configuration.leaderboard_snapshot_retention_per_user,
+        )
     return rankings
 
 
@@ -202,6 +219,8 @@ def persist_daily_leaderboard_snapshot(
     """Persist each user's first complete valuation per UTC day; retry only missing users."""
     configuration = settings or load_settings()
     snapshot_at = (now or datetime.now(UTC)).astimezone(UTC)
+    if is_trading_frozen(configuration, snapshot_at):
+        return False
     saved_users = _store.snapshot_user_ids_on(snapshot_at.date().isoformat())
     if set(_store.user_ids()).issubset(saved_users):
         return False

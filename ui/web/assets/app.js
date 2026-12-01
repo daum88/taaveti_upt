@@ -18,7 +18,7 @@ import {
   fmtQty,
   formatChartTimestamp,
   initials,
-  renderHtml,
+  renderHtml as replaceMarkup,
   transactionClass,
 } from './modules/presentation.js';
 import { createRealtimeRouter, startRealtime } from './modules/realtime.js';
@@ -29,11 +29,35 @@ import { createViews } from './modules/views.js';
 
 registerChartZoom();
 
+const archiveEndDate = document.body.dataset.archiveEndDate;
+const archiveMode = Boolean(archiveEndDate);
+const archiveMessage = `Read-only archive · Experiment ended ${archiveEndDate} (New York time).`;
+
+function configureLiveActions(container) {
+  for (const button of container.querySelectorAll('button[data-live-action]')) {
+    button.disabled = archiveMode;
+    if (archiveMode) button.title = archiveMessage;
+  }
+}
+
+function renderHtml(element, markup) {
+  replaceMarkup(element, markup);
+  if (archiveMode) configureLiveActions(element);
+}
+
+configureLiveActions(document);
+if (archiveMode) {
+  const notice = $('archive-notice');
+  notice.textContent = archiveMessage;
+  notice.hidden = false;
+}
+
 let decisionBatchStatus = null;
 
 const decisionStatus = createDecisionStatus({
   requestJson,
   requestErrorType: ApiRequestError,
+  archiveMode,
   onStatusChange: (status) => {
     decisionBatchStatus = status;
     if (!$('view-leaderboard').hidden) leaderboard.renderTable();
@@ -182,6 +206,7 @@ function tradeInstrument(ticker) {
 
 const operations = createOperations({
   requestJson,
+  archiveMode,
   element: $,
   loadMarketCatalogue,
   loadLeaderboard,
@@ -248,6 +273,7 @@ const clickActions = {
 
 startDelegatedActions({
   clickActions,
+  isActionBlocked: (target) => archiveMode && target.hasAttribute('data-live-action'),
   changeActions: {
     'apply-style-preset': () => operations.applyStylePreset(),
     'report-param': () => reports.load(),
@@ -318,4 +344,6 @@ Object.defineProperties(window, {
 loadLeaderboard();
 decisionStatus.start();
 operations.start();
-startRealtime({ onMessage: handleWebSocketMessage, onResume: operations.checkFunnelAfterResume });
+if (!archiveMode) {
+  startRealtime({ onMessage: handleWebSocketMessage, onResume: operations.checkFunnelAfterResume });
+}

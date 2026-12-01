@@ -366,7 +366,7 @@ export const createInstruments = ({
       renderHtml($('stock-body'), `
         <div class="chart-header"><div class="section-title" id="stock-chart-title">Price (${selectedStockRange})</div><div class="chart-range" aria-label="Price chart range">${STOCK_RANGES.map(range => `<button type="button" data-stock-range="${range}" class="${range === selectedStockRange ? 'active' : ''}" data-action="select-stock-range" data-arg="${range}">${range}</button>`).join('')}</div></div>
         <canvas id="stockChart" height="200"></canvas>${(d.ohlcv && d.ohlcv.length) ? '' : '<div class="loading" id="stock-chart-empty">No price history for this range.</div>'}
-        ${getCurrentDetail()?.user_type === 'human' ? `<button class="submit-btn" data-action="trade-instrument" data-arg="${escapeHtml(d.ticker)}">Trade this instrument</button>` : ''}
+        ${getCurrentDetail()?.user_type === 'human' ? `<button class="submit-btn" data-action="trade-instrument" data-live-action data-arg="${escapeHtml(d.ticker)}">Trade this instrument</button>` : ''}
         <div class="section-title">Holders</div>
         ${holders ? `<table class="mini-table"><thead><tr><th>Player</th><th class="num">Qty</th><th class="num">Avg</th><th class="num">P&L</th></tr></thead><tbody>${holders}</tbody></table>` : '<div class="loading">No holders yet.</div>'}
         <div class="section-title">Recent trades</div>

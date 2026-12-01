@@ -12,6 +12,7 @@ from adapters.market_data.market_calendar import latest_completed_session
 from services.funnel import recover_interrupted_cycles, run_funnel_cycle
 from services.leaderboard import persist_daily_leaderboard_snapshot
 from services.market_history import refresh_market_history
+from services.trading_freeze import freeze_boundary, is_trading_frozen
 from settings import Settings, load_settings
 
 logger = logging.getLogger(__name__)
@@ -68,7 +69,7 @@ class MarketRefreshScheduler:
             self._run_lock.release()
 
     def start(self) -> None:
-        if self._thread and self._thread.is_alive():
+        if is_trading_frozen(self._settings) or (self._thread and self._thread.is_alive()):
             return
         self._interrupted_cycle_recoverer()
         self._stop_event.clear()
@@ -90,12 +91,17 @@ class MarketRefreshScheduler:
                     "status": "degraded",
                     "error": f"Coverage is from the previous check; session {completed.isoformat()} now requires verification.",
                 }
+        frozen = is_trading_frozen(self._settings)
+        running = self._thread is not None and self._thread.is_alive() and not frozen
+        next_run = (
+            self._last_run_time + timedelta(seconds=self._interval_seconds)
+            if not frozen and self._last_run_time
+            else None
+        )
         return {
-            "running": self._thread is not None and self._thread.is_alive(),
+            "running": running,
             "last_run": self._last_run_time.isoformat() if self._last_run_time else None,
-            "next_run": (self._last_run_time + timedelta(seconds=self._interval_seconds)).isoformat()
-            if self._last_run_time
-            else None,
+            "next_run": next_run.isoformat() if next_run and next_run < freeze_boundary(self._settings) else None,
             "in_progress": self._is_running or self._cycle_pending,
             "last_result": self._last_run_result,
             "history": history,
@@ -115,7 +121,7 @@ class MarketRefreshScheduler:
 
     def trigger(self) -> bool:
         with self._trigger_lock:
-            if self._cycle_pending or self._run_lock.locked():
+            if self._cycle_pending or self._run_lock.locked() or is_trading_frozen(self._settings):
                 return False
             self._cycle_pending = True
             try:
@@ -126,11 +132,12 @@ class MarketRefreshScheduler:
             return True
 
     def _scheduler_loop(self) -> None:
-        while not self._stop_event.is_set():
+        cutoff = freeze_boundary(self._settings)
+        while not self._stop_event.is_set() and not is_trading_frozen(self._settings):
             if self.cycle_required():
                 self._run_cycle()
             next_run = (self._last_run_time or datetime.now(UTC)) + timedelta(seconds=self._interval_seconds)
-            self._stop_event.wait(max(0.01, (next_run - datetime.now(UTC)).total_seconds()))
+            self._stop_event.wait(max(0.01, (min(next_run, cutoff) - datetime.now(UTC)).total_seconds()))
 
     def _run_cycle(self) -> None:
         if not self._run_lock.acquire(blocking=False):
@@ -141,6 +148,8 @@ class MarketRefreshScheduler:
         self._is_running = True
         self._last_run_time = datetime.now(UTC)
         try:
+            if is_trading_frozen(self._settings):
+                return
             self._history_in_progress = True
             try:
                 self._history_status = self._history_refresher()
@@ -153,6 +162,8 @@ class MarketRefreshScheduler:
                 }
             finally:
                 self._history_in_progress = False
+            if is_trading_frozen(self._settings):
+                return
             result = self._funnel_runner()
             stocks = (result or {}).get("stocks", [])
             self._last_run_result = {"stocks_processed": len(stocks), "error": None}

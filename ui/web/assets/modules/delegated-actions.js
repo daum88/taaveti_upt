@@ -1,7 +1,8 @@
-export const startDelegatedActions = ({ clickActions, changeActions = {} }) => {
+export const startDelegatedActions = ({ clickActions, changeActions = {}, isActionBlocked = () => false }) => {
   const onClick = (event) => {
     const target = event.target.closest('[data-action]');
-    const action = target && clickActions[target.dataset.action];
+    if (!target || target.matches(':disabled') || isActionBlocked(target)) return;
+    const action = clickActions[target.dataset.action];
     if (action) action(target.dataset.arg);
   };
 

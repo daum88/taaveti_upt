@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Taaveti UPT — Leaderboard</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-<link rel="stylesheet" href="/assets/app.css" />
+<link rel="stylesheet" href="/assets/app.css?v=archive-buttons" />
 <script defer src="/assets/vendor/chart.umd.min.js"></script>
 <script defer src="/assets/vendor/hammer.min.js"></script>
 <script defer src="/assets/vendor/chartjs-plugin-zoom.min.js"></script>
@@ -18,10 +18,11 @@
     <button id="nav-act" data-action="show-view" data-arg="activity">Activity</button>
     <button id="nav-markets" data-action="show-view" data-arg="markets">Markets</button>
     <button id="nav-reports" data-action="show-view" data-arg="reports">Reports</button>
-    <button id="nav-add" data-action="open-agent-modal">+ AI agent</button>
-    <button id="nav-instruments" data-action="open-instrument-modal">Manage instruments</button>
+    <button id="nav-add" data-action="open-agent-modal" data-live-action disabled>+ AI agent</button>
+    <button id="nav-instruments" data-action="open-instrument-modal" data-live-action disabled>Manage instruments</button>
   </nav>
 </header>
+<p id="archive-notice" class="archive-notice" hidden></p>
 
 <div class="container">
   <!-- LEADERBOARD VIEW -->
@@ -93,7 +94,7 @@
           <div class="decision-dashboard">
             <div>
               <div class="decision-summary" id="batch-decision-msg" aria-live="polite">Loading decision status…</div>
-              <div class="decision-bar"><button class="decision-btn" id="batch-decision-btn" data-action="trigger-decision-batch">Run decisions now</button></div>
+              <div class="decision-bar"><button class="decision-btn" id="batch-decision-btn" data-action="trigger-decision-batch" data-live-action disabled>Run decisions now</button></div>
               <div class="decision-msg" id="batch-decision-times"></div>
             </div>
             <div class="week-strip" id="decision-week" aria-label="This week's AI decision reminders"></div>
@@ -103,7 +104,7 @@
           <div class="automation-task-title" id="refresh-title">Scheduled market, history &amp; news refresh</div>
           <div class="decision-summary" id="funnel-refresh-msg" aria-live="polite">Loading refresh status…</div>
           <p id="data-health-summary" class="data-health-summary" role="status" aria-live="polite">Historical data has not been checked yet.</p>
-          <div class="decision-bar"><button class="decision-btn" id="funnel-refresh-btn" data-action="trigger-manual-refresh">Refresh now</button></div>
+          <div class="decision-bar"><button class="decision-btn" id="funnel-refresh-btn" data-action="trigger-manual-refresh" data-live-action disabled>Refresh now</button></div>
           <div class="decision-msg" id="funnel-refresh-times"></div>
           <div class="decision-msg" id="data-health-times"></div>
           <details id="data-health-issues" hidden>
@@ -115,7 +116,7 @@
         <div class="automation-task">
           <div class="automation-task-title" id="filing-warmup-title">Filing briefs warmup</div>
           <div class="decision-summary" id="filing-warmup-msg" aria-live="polite">Loading warmup status…</div>
-          <div class="decision-bar"><button class="decision-btn" id="filing-warmup-btn" data-action="trigger-filing-warmup">Warm up now</button></div>
+          <div class="decision-bar"><button class="decision-btn" id="filing-warmup-btn" data-action="trigger-filing-warmup" data-live-action disabled>Warm up now</button></div>
           <div class="decision-msg" id="filing-warmup-times"></div>
         </div>
       </div>
@@ -201,7 +202,7 @@
     <button class="active" data-tab="portfolio" data-action="show-tab" data-arg="portfolio">Portfolio</button>
     <button data-tab="history" data-action="show-tab" data-arg="history">History</button>
     <button data-tab="performance" data-action="show-tab" data-arg="performance">Performance</button>
-    <button data-tab="trade" id="tab-btn-trade" data-action="show-tab" data-arg="trade" hidden>Trade</button>
+    <button data-tab="trade" id="tab-btn-trade" data-action="show-tab" data-arg="trade" data-live-action disabled hidden>Trade</button>
   </div>
   <div class="drawer-body">
     <div id="tab-portfolio"></div>
@@ -239,7 +240,7 @@
       <div><label>Cash reserve %</label><input id="ag-cash" type="number" step="1" /></div>
       <div><label>Prefer dips</label><select id="ag-dips"><option value="false">No</option><option value="true">Yes</option></select></div>
     </div>
-    <button class="submit-btn" id="ag-submit" data-action="submit-agent">Create agent</button>
+    <button class="submit-btn" id="ag-submit" data-action="submit-agent" data-live-action disabled>Create agent</button>
     <div id="ag-msg" class="decision-msg"></div>
   </div>
 </div>
@@ -252,8 +253,8 @@
     <div class="decision-msg">Local operator controls. Added tickers are validated with the configured market-data provider.</div>
     <label>Ticker</label><input id="ins-ticker" placeholder="e.g. SCHD" autocomplete="off" />
     <div class="grid2"><div><label>Type</label><select id="ins-type"><option value="etf">ETF</option><option value="equity">Equity</option></select></div><div><label>Category (optional)</label><input id="ins-category" placeholder="Dividend" /></div></div>
-    <button class="submit-btn" id="ins-submit" data-action="submit-instrument">Add and validate</button>
-    <button class="decision-btn" data-action="import-etfs">Import curated ETF catalogue</button>
+    <button class="submit-btn" id="ins-submit" data-action="submit-instrument" data-live-action disabled>Add and validate</button>
+    <button class="decision-btn" data-action="import-etfs" data-live-action disabled>Import curated ETF catalogue</button>
     <div id="ins-msg" class="decision-msg"></div>
   </div>
 </div>
@@ -262,7 +263,7 @@
 <div class="drawer-overlay" id="trade-confirm-overlay" data-action="close-trade-confirmation"></div>
 <div class="modal" id="trade-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="trade-confirm-title">
   <div class="modal-head"><strong id="trade-confirm-title">Review simulated order</strong><button class="close" data-action="close-trade-confirmation" aria-label="Cancel order">×</button></div>
-  <div class="modal-body"><div id="trade-confirm-body"></div><div class="decision-msg">This is an estimate. Confirmation fetches a fresh simulated quote and may fill a different price or quantity.</div><button class="submit-btn" id="trade-confirm-submit" data-action="confirm-trade">Confirm simulated trade</button><button class="decision-btn" data-action="close-trade-confirmation">Cancel</button></div>
+  <div class="modal-body"><div id="trade-confirm-body"></div><div class="decision-msg">This is an estimate. Confirmation fetches a fresh simulated quote and may fill a different price or quantity.</div><button class="submit-btn" id="trade-confirm-submit" data-action="confirm-trade" data-live-action disabled>Confirm simulated trade</button><button class="decision-btn" data-action="close-trade-confirmation">Cancel</button></div>
 </div>
 
 <!-- STOCK DRAWER -->

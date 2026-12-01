@@ -7,6 +7,8 @@ configuration. Tests must be deterministic: neutralize dotenv before any test
 module imports ``config``. CI has no ``.env``; this makes local runs match it.
 """
 
+import os
+
 import settings
 
 
@@ -15,3 +17,5 @@ def _skip_local_env_file(*_args, **_kwargs):
 
 
 settings.load_dotenv = _skip_local_env_file
+
+os.environ["EXPERIMENT_END_DATE"] = "2099-12-31"

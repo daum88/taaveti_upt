@@ -14,7 +14,12 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from adapters.sqlite.connection import init_db
-from adapters.web.errors import http_exception_response, unexpected_error_response, validation_error_response
+from adapters.web.errors import (
+    error_response,
+    http_exception_response,
+    unexpected_error_response,
+    validation_error_response,
+)
 from adapters.web.routers import agents, dashboard, decisions, instruments, operations, reports, trades
 from adapters.web.runtime import AppRuntime
 from adapters.web.serialization import json_default as _json_default
@@ -23,6 +28,7 @@ from application.instrument_commands import InstrumentCommands
 from application.portfolio_queries import PortfolioQueries
 from application.simulation_operations import SimulationOperations
 from application.trading import Trading
+from services.trading_freeze import TRADING_FROZEN_CODE, is_trading_frozen
 from settings import Settings, load_settings
 
 
@@ -45,19 +51,18 @@ router = APIRouter()
 # ── Lifespan ─────────────────────────────────────────────
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    init_db()
-    from services.comparison_profiles import seed_comparison_profiles
-
-    seed_comparison_profiles(settings=app.state.settings)
-    from services.committee_profile import seed_investment_committee
-
-    seed_investment_committee(app.state.settings)
-    from services.instrument_universe import import_etf_catalogue
-
     settings: Settings = app.state.settings
     if settings.allow_insecure_non_loopback:
         logger.warning("Non-loopback operator actions are enabled without authentication.")
-    import_etf_catalogue(active=settings.etf_universe_enabled)
+    if not is_trading_frozen(settings):
+        from services.committee_profile import seed_investment_committee
+        from services.comparison_profiles import seed_comparison_profiles
+        from services.instrument_universe import import_etf_catalogue
+
+        init_db()
+        seed_comparison_profiles(settings=settings)
+        seed_investment_committee(settings)
+        import_etf_catalogue(active=settings.etf_universe_enabled)
     app_runtime: AppRuntime = app.state.runtime
     await app_runtime.start()
     logger.info("Server started — http://%s:%s", settings.server_host, settings.server_port)
@@ -69,9 +74,13 @@ async def lifespan(app: FastAPI):
 
 # ── HTML ─────────────────────────────────────────────────
 @router.get("/", response_class=HTMLResponse)
-async def root():
+async def root(request: Request):
+    settings = request.app.state.settings
+    markup = (WEB_DIR / "index.html").read_text()
+    if is_trading_frozen(settings):
+        markup = markup.replace("<body>", f'<body data-archive-end-date="{settings.experiment_end_date}">', 1)
     return HTMLResponse(
-        (WEB_DIR / "index.html").read_text(),
+        markup,
         headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"},
     )
 
@@ -108,8 +117,16 @@ def create_app(
     )
 
     @app.middleware("http")
-    async def add_security_headers(_: Request, call_next):
-        response = await call_next(_)
+    async def enforce_archive_and_add_security_headers(request: Request, call_next):
+        settings = request.app.state.settings
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and is_trading_frozen(settings):
+            response = error_response(
+                f"The experiment ended on {settings.experiment_end_date}. The app is in read-only mode.",
+                status_code=409,
+                code=TRADING_FROZEN_CODE,
+            )
+        else:
+            response = await call_next(request)
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; base-uri 'self'; connect-src 'self' ws: wss:; font-src 'self'; "
             "form-action 'self'; frame-ancestors 'none'; img-src 'self' data:; script-src 'self'; style-src 'self'"
